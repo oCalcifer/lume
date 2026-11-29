@@ -1,13 +1,13 @@
-"""Servidor local de embeddings do Lume, compartilhado por todos os projetos da máquina.
+"""Lume's local embedding server, shared by all projects on the machine.
 
-Roda com o Python do ambiente separado em LUME_HOME (padrão ~/.lume), onde o pacote fastembed e o
-modelo foram instalados uma única vez. Mantém o modelo carregado na memória e atende só em
-127.0.0.1, com um token aleatório gravado em LUME_HOME/server.json. Encerra sozinho após o tempo
-ocioso. Este arquivo não importa o restante do Lume: só a biblioteca padrão e o fastembed.
+Runs with the Python of the separate environment in LUME_HOME (default ~/.lume), where the fastembed
+package and the model were installed once. Keeps the model loaded in memory and serves only on
+127.0.0.1, with a random token written to LUME_HOME/server.json. Shuts down by itself after the idle
+time. This file does not import the rest of Lume: only the standard library and fastembed.
 
 Uso interno:
     python embed_server.py --serve       inicia o servidor
-    python embed_server.py --download    baixa o modelo e informa a dimensão (instalação)
+    python embed_server.py --download    downloads the model and reports the dimension (installation)
 """
 
 import argparse
@@ -34,13 +34,13 @@ def settings():
     path = home() / "installed.json"
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
     if data.get("model") != MODEL_NAME:
-        raise RuntimeError("EmbeddingGemma não instalado; execute semantic install")
+        raise RuntimeError("EmbeddingGemma not installed; run semantic install")
     return {"model": MODEL_NAME, "idle_minutes": data.get("idle_minutes", 30),
             "query_prefix": data.get("query_prefix", ""), "document_prefix": data.get("document_prefix", "")}
 
 
 class FakeModel:
-    """Embeddings determinísticos por palavras, para testes sem o fastembed."""
+    """Deterministic word-based embeddings, for tests without fastembed."""
 
     def embed(self, texts):
         for text in texts:
@@ -53,7 +53,7 @@ class FakeModel:
 def load_model():
     if os.environ.get("LUME_FAKE_EMBEDDINGS"):
         return FakeModel()
-    from fastembed import TextEmbedding  # disponível só no ambiente separado
+    from fastembed import TextEmbedding  # available only in the separate environment
 
     return TextEmbedding(model_name=MODEL_NAME, cache_dir=str(home() / "models"))
 
@@ -108,7 +108,7 @@ def serve():
             if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts) or len(texts) > 256:
                 return self.reply(400, {"error": "texts"})
             texts = [t[:4000] for t in texts]
-            # O EmbeddingGemma espera prefixos distintos para perguntas e textos guardados.
+            # EmbeddingGemma expects distinct prefixes for queries and stored texts.
             prefix = config["query_prefix"] if payload.get("kind") == "query" else config["document_prefix"]
             if prefix:
                 texts = [prefix + t for t in texts]
@@ -145,7 +145,7 @@ def serve():
 
 def download():
     model = load_model()
-    vector = next(iter(model.embed(["teste de instalação"])))
+    vector = next(iter(model.embed(["installation test"])))
     folder = None
     if not os.environ.get("LUME_FAKE_EMBEDDINGS"):
         from fastembed import TextEmbedding
@@ -165,10 +165,10 @@ if __name__ == "__main__":
     home().mkdir(parents=True, exist_ok=True)
     try:
         serve() if args.serve else download()
-    except Exception as exc:  # o cliente cai para a busca por palavra
+    except Exception as exc:  # the client falls back to word search
         (home() / "server.starting").unlink(missing_ok=True)
-        message = f"Falha no servidor de embeddings: {exc}\n"
-        if sys.stderr is not None:  # pythonw.exe não tem console
+        message = f"Embedding server failure: {exc}\n"
+        if sys.stderr is not None:  # pythonw.exe has no console
             sys.stderr.write(message)
         (home() / "server.log").write_text(message, encoding="utf-8")
         sys.exit(1)

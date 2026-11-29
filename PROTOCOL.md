@@ -1,139 +1,143 @@
-# Protocolo de memória para os agentes
+# Memory protocol for the agents
 
-Use o Lume no início ou após a compactação para recuperar a tarefa, as restrições vigentes e as evidências. Durante o trabalho, registre correções importantes do usuário, decisões e resultados verificáveis assim que surgirem. No fim do turno, revise observações pendentes e registre o último marco quando houver progresso. Uma ferramenta de memória pode ler arquivos do projeto como evidência. Qualquer mudança fora de `memory/` depende das instruções diretas que você recebeu para o projeto.
+Use Lume at the start or after compaction to recover the task, the current constraints and the evidence. While working, record the user's important corrections, decisions and verifiable results as soon as they come up. At the end of the turn, review pending observations and record the last milestone when there is progress. A memory tool may read project files as evidence. Any change outside `memory/` depends on the direct instructions you received for the project.
 
-Execute os comandos a partir da raiz. Se estiver em outro diretório, use o caminho absoluto do script e a opção global `--project`. A saída é JSON em UTF-8; ao processá-la com outro programa no Windows, leia os bytes como UTF-8.
+Run the commands from the root. If you are in another directory, use the script's absolute path and the global `--project` option. The output is JSON in UTF-8; when processing it with another program on Windows, read the bytes as UTF-8.
 
-## Comandos
+## Language
 
-Para as operações do dia a dia, use os comandos curtos. Eles leem a revisão atual sozinhos e preservam aliases e evidências.
+The project language is the one the user wrote the installation request in. It is saved in `memory/config.json` (`language`) and repeated in the session context and in `AGENTS.md`. Always communicate with the user in that language and write the memory records (titles, bodies, milestones, next steps) in it, unless the user asks for another language. Keeping the memory in one language also helps the word search find the records.
 
-| Operação | Argumentos após `python -B Lume/lume.py` |
+## Commands
+
+For day-to-day operations, use the short commands. They read the current revision on their own and preserve aliases and evidence.
+
+| Operation | Arguments after `python -B Lume/lume.py` |
 |---|---|
-| Recuperar estado, resumido, com avisos de manutenção | `resume [--task ENDEREÇO]` |
-| Recuperar com o texto completo dos assuntos | `resume --full` |
-| Criar ou atualizar um assunto | `note ENDEREÇO [--title T] [--kind K] [--body B] [--file ARQ] [--append-only ARQ] [--source TEXTO] [--state S] [--task-topic]` |
-| Atualizar a tarefa ativa | `progress [--milestone M] [--next N] [--topic A] [--drop A] [--attempt T] [--done]` |
-| Abrir a tarefa de uma nova fase | `start ENDEREÇO --title T --body B --next N [--topic A] [--close-current]` |
-| Ver o que precisa de consolidação | `audit` |
-| Reorganizar a memória com um agente em segundo plano | `maintain --run [--client CLIENTE] [--wait]` |
-| Estado da última manutenção | `maintain --status` |
-| Desfazer a última reorganização | `maintain --restore [CÓPIA]` |
-| Ligar ou desligar o disparo automático no projeto | `maintain --enable-auto` ou `maintain --disable-auto` |
-| Encontrar registro antes de gravar, por relevância | `search "termos" [--limit N] [--all]` |
-| Versões anteriores e cadeia de substituição | `history ENDEREÇO [--at DATA]` |
-| Encerrar assuntos ao consolidar num resumo | `note RESUMO ... --supersedes ANTIGO [--supersedes OUTRO]` |
-| Abrir um registro e sua revisão | `get topics ENDEREÇO` ou `get tasks ENDEREÇO` |
-| Gravar por JSON completo | `put topics` ou `put tasks`, pela entrada padrão ou com `--file ARQ.json` |
-| Selecionar uma tarefa quando há mais de uma | `activate ENDEREÇO` |
-| Ler eventos que ainda precisam de revisão | `pending --limit 10` |
-| Confirmar eventos tratados | `review ID [ID ...]` ou `review --all` |
+| Recover the state, summarized, with maintenance warnings | `resume [--task ADDRESS]` |
+| Recover with the full text of the topics | `resume --full` |
+| Create or update a topic | `note ADDRESS [--title T] [--kind K] [--body B] [--file FILE] [--append-only FILE] [--source TEXT] [--state S] [--task-topic]` |
+| Update the active task | `progress [--milestone M] [--next N] [--topic A] [--drop A] [--attempt T] [--done]` |
+| Open the task for a new phase | `start ADDRESS --title T --body B --next N [--topic A] [--close-current]` |
+| See what needs consolidation | `audit` |
+| Reorganize the memory with a background agent | `maintain --run [--client CLIENT] [--wait]` |
+| State of the last maintenance | `maintain --status` |
+| Undo the last reorganization | `maintain --restore [BACKUP]` |
+| Turn automatic triggering on or off in the project | `maintain --enable-auto` or `maintain --disable-auto` |
+| Find a record before writing, by relevance | `search "terms" [--limit N] [--all]` |
+| Previous versions and replacement chain | `history ADDRESS [--at DATE]` |
+| Close topics when consolidating into a summary | `note SUMMARY ... --supersedes OLD [--supersedes OTHER]` |
+| Open a record and its revision | `get topics ADDRESS` or `get tasks ADDRESS` |
+| Write a full JSON | `put topics` or `put tasks`, through standard input or with `--file FILE.json` |
+| Select a task when there is more than one | `activate ADDRESS` |
+| Read events that still need review | `pending --limit 10` |
+| Confirm handled events | `review ID [ID ...]` or `review --all` |
 
-`--file`, `--append-only`, `--source` e `--topic` podem ser repetidos. Num assunto novo, `note` exige `--title`, `--kind` e `--body`; numa atualização, só os campos informados mudam. Ao passar texto com aspas ou quebras de linha, prefira `put --file` com um JSON salvo em UTF-8 a montar o comando no shell.
+`--file`, `--append-only`, `--source` and `--topic` can be repeated. For a new topic, `note` requires `--title`, `--kind` and `--body`; for an update, only the given fields change. When passing text with quotes or line breaks, prefer `put --file` with a JSON saved in UTF-8 over building the command in the shell.
 
-## Regras de gestão
+## Management rules
 
-Estas regras evitam que a memória cresça até perder utilidade. O `resume` e o contexto de início de sessão trazem a lista `maintenance` quando alguma delas está sendo violada. Trate esses avisos no mesmo turno, antes de criar registros novos.
+These rules keep the memory from growing until it loses its usefulness. `resume` and the session start context bring the `maintenance` list when one of them is being broken. Handle those warnings in the same turn, before creating new records.
 
-1. **Guarde o que só existe na conversa.** Registre decisões, restrições, correções e preferências do usuário, achados não óbvios e o estado necessário para retomar um trabalho interrompido. Não copie para a memória números ou tabelas que um arquivo do projeto já registra (registro de versões, relatório, saída de script). Nesses casos, um assunto curto com a conclusão e a evidência apontando para o arquivo basta.
-2. **Um assunto por pergunta, não por execução.** Resultados de uma série de casos do mesmo estudo vão para um assunto-resumo atualizado a cada caso, com `note` no mesmo endereço. Crie assuntos separados só quando respondem perguntas diferentes. Use `--distinct` apenas depois de confirmar que o escopo é outro, nunca para contornar o aviso de duplicata.
-3. **Evidência estável.** Cite como `--file` arquivos que não mudam depois de gravados, como a saída de cada caso. Arquivos que só recebem acréscimos no fim, como registros de versões e logs, vão com `--append-only`: o assunto continua vigente enquanto o trecho já existente não mudar. Não cite como `--file` um arquivo que você vai editar de novo, como um script em desenvolvimento, sem a intenção de revalidar o assunto a cada edição.
-4. **Revalidação é um alarme, não um estado normal.** Quando um assunto aparece como `revalidate`, confira a evidência e atualize o assunto com `note` (o hash é renovado), ou marque-o como `superseded` ou `resolved`. Se metade dos assuntos vigentes está em revalidação, a regra 3 foi descumprida: corrija as evidências.
-5. **Uma tarefa por fase.** Título, corpo e endereço da tarefa descrevem o objetivo atual. Quando o objetivo mudar, encerre a fase e abra outra com `start --close-current`, ligando os assuntos que continuam relevantes. Não acumule fases diferentes na mesma tarefa.
-6. **Limite de assuntos por tarefa.** Uma tarefa aceita até 30 assuntos. Ao passar de 24, consolide: junte resultados parecidos num resumo e marque os detalhes como `superseded`. Não remova assuntos da tarefa só para abrir espaço.
-7. **Nenhum assunto vigente fica solto.** Todo assunto vigente deve estar ligado a uma tarefa aberta (`--task-topic` ou `progress --topic`), ser a visão geral do projeto, ou ser marcado como `resolved` ou `superseded`.
-8. **Memória do Lume e memória do cliente.** Preferências do usuário que valem para qualquer projeto ficam na memória do próprio cliente (Claude Code, Codex ou Antigravity). Fatos, decisões e restrições deste projeto ficam no Lume. Não duplique o mesmo item nas duas.
-9. **Vocabulário do usuário nos aliases.** A busca compara palavras pelo começo e por uma chave de som aproximada, então tolera plural, gênero, acentos e erros comuns de transcrição de voz ("analize" acha "análise", "xave" acha "chave"). Sinônimos verdadeiros não são deduzidos: quando o usuário chamar um assunto por outro nome, ou uma busca falhar por isso, acrescente esse nome aos `aliases` do assunto. Os pedidos podem vir de ditado por voz; interprete palavras pelo som e pelo contexto antes de agir.
-10. **Substitua, não apague.** Ao trocar um fato por outro, encerre o antigo apontando o substituto (`--supersedes` no novo ou `--superseded-by` no antigo). O Lume registra as datas e guarda as versões anteriores, e `history` mostra o que valia em cada momento.
-11. **Custo baixo por turno.** Num turno sem decisão nem resultado novo, basta `review --all` depois de ler os eventos. Num turno com progresso, um `note` por conclusão e um `progress` no fim costumam bastar.
+1. **Keep what only exists in the conversation.** Record the user's decisions, constraints, corrections and preferences, non-obvious findings and the state needed to resume interrupted work. Do not copy into memory numbers or tables that a project file already records (changelog, report, script output). In those cases, a short topic with the conclusion and the evidence pointing to the file is enough.
+2. **One topic per question, not per run.** Results from a series of cases of the same study go into a summary topic updated at each case, with `note` on the same address. Create separate topics only when they answer different questions. Use `--distinct` only after confirming the scope is different, never to get around the duplicate warning.
+3. **Stable evidence.** Cite as `--file` files that do not change after being written, such as each case's output. Files that only get additions at the end, such as changelogs and logs, go with `--append-only`: the topic stays current as long as the existing part does not change. Do not cite as `--file` a file you are going to edit again, such as a script in development, unless you intend to revalidate the topic at each edit.
+4. **Revalidation is an alarm, not a normal state.** When a topic shows as `revalidate`, check the evidence and update the topic with `note` (the hash is renewed), or mark it as `superseded` or `resolved`. If half the current topics are in revalidation, rule 3 was broken: fix the evidence.
+5. **One task per phase.** The task's title, body and address describe the current goal. When the goal changes, close the phase and open another with `start --close-current`, linking the topics that remain relevant. Do not pile different phases into the same task.
+6. **Topic limit per task.** A task accepts up to 30 topics. Past 24, consolidate: merge similar results into a summary and mark the details as `superseded`. Do not remove topics from the task just to make room.
+7. **No current topic is left loose.** Every current topic must be linked to an open task (`--task-topic` or `progress --topic`), be the project overview, or be marked as `resolved` or `superseded`.
+8. **Lume memory and client memory.** User preferences that apply to any project belong in the client's own memory (Claude Code, Codex or Antigravity). Facts, decisions and constraints of this project belong in Lume. Do not duplicate the same item in both.
+9. **The user's vocabulary in the aliases.** The search compares words by their beginning and by an approximate sound key, so it tolerates plural, gender, accents and common voice transcription errors (in Portuguese, "analize" finds "análise" and "xave" finds "chave"). True synonyms are not inferred: when the user calls a topic by another name, or a search fails because of it, add that name to the topic's `aliases`. Requests may come from voice dictation; interpret words by sound and context before acting.
+10. **Replace, do not delete.** When replacing one fact with another, close the old one pointing to the replacement (`--supersedes` on the new one or `--superseded-by` on the old one). Lume records the dates and keeps the previous versions, and `history` shows what was valid at each moment.
+11. **Low cost per turn.** In a turn with no new decision or result, `review --all` after reading the events is enough. In a turn with progress, one `note` per conclusion and one `progress` at the end are usually enough.
 
-## Memória relevante a cada pedido
+## Relevant memory on every request
 
-A cada pedido do usuário, o hook busca os assuntos vigentes mais relevantes para o texto do pedido e injeta até três trechos no contexto do turno, marcados como dados históricos. Antes de afirmar algo com base num trecho, abra o assunto com `get topics` e confira a evidência; trechos marcados com estado diferente de `current` pedem revalidação.
+On every user request, the hook searches for the current topics most relevant to the request text and injects up to three excerpts into the turn context, marked as historical data. Before asserting something based on an excerpt, open the topic with `get topics` and check the evidence; excerpts marked with a state other than `current` ask for revalidation.
 
-A busca combina duas camadas:
+The search combines two layers:
 
-- **Por palavra**, sempre disponível: SQLite FTS5 em memória, montado na hora a partir de `memory/topics`, tolerante a acentos, plural, gênero e erros de transcrição de voz. Títulos e aliases pesam mais que o texto.
-- **Por sentido**, quando a máquina tem a busca por sentido instalada (`semantic status`; ver `INSTALL.md`): encontra assuntos ditos com outras palavras. As duas listas são combinadas pela posição de cada resultado.
+- **By word**, always available: in-memory SQLite FTS5, built on the fly from `memory/topics`, tolerant of accents, plural, gender and voice transcription errors. Titles and aliases weigh more than the body.
+- **By meaning**, when the machine has meaning search installed (`semantic status`; see `INSTALL.md`): finds topics phrased with other words. Both lists are merged by each result's rank.
 
-Sem a busca por sentido, um assunto só é injetado se coincidir em pelo menos duas palavras significativas do pedido (três em pedidos longos). Com ela, entra o que for bem parecido no sentido, ou o que coincidir nas palavras sem ser distante no sentido. Pedidos curtos ou genéricos não recebem trechos.
+Without meaning search, a topic is injected only if it matches at least two meaningful words of the request (three in long requests). With it, what is very close in meaning gets in, or what matches the words without being distant in meaning. Short or generic requests get no excerpts.
 
-**Reformule ao procurar.** A injeção automática é um ponto de partida, não a busca completa. Quando precisar de memória sobre o pedido, rode `search` com duas ou três formulações: as palavras do usuário, os termos técnicos que os registros provavelmente usam e os sinônimos (por exemplo, "login", "autenticação" e "sessão expirada" para "aquele problema de entrar no sistema").
+**Rephrase when searching.** The automatic injection is a starting point, not the full search. When you need memory about the request, run `search` with two or three phrasings: the user's words, the technical terms the records probably use and the synonyms (for example, "login", "authentication" and "expired session" for "that problem getting into the system").
 
-## Histórico
+## History
 
-Cada assunto guarda `created_at`, `updated_at` e, quando encerrado (`superseded` ou `resolved`), `ended_at`; um assunto substituído aponta o substituto em `superseded_by`. O Lume define essas datas sozinho. Quando o título, o texto, o tipo ou o estado mudam, a versão anterior vai para `memory/history/<endereço>.jsonl` (as 30 mais recentes por assunto). `history ENDEREÇO` mostra as versões com o intervalo de validade de cada uma, os assuntos que este substituiu e a cadeia de substitutos; `--at DATA` devolve a versão que valia naquele momento. Revalidar a evidência sem mudar o conteúdo não cria versão.
+Each topic keeps `created_at`, `updated_at` and, when closed (`superseded` or `resolved`), `ended_at`; a replaced topic points to its replacement in `superseded_by`. Lume sets these dates on its own. When the title, body, kind or state changes, the previous version goes to `memory/history/<address>.jsonl` (the 30 most recent per topic). `history ADDRESS` shows the versions with the validity range of each, the topics this one replaced and the chain of replacements; `--at DATE` returns the version valid at that moment. Revalidating the evidence without changing the content does not create a version.
 
-## Manutenção
+## Maintenance
 
-Quando a memória fica grande, esparsa ou desatualizada demais para os ajustes do dia a dia, a reorganização é feita de uma vez por um agente próprio, em segundo plano, sem ocupar a sessão principal. O `audit` informa `reorganize: true` e os motivos quando isso acontece: tarefa perto do limite de assuntos, muitos assuntos em revalidação, muitos assuntos soltos ou concentrados no mesmo prefixo, ou memória vigente grande.
+When the memory gets too large, sparse or outdated for the day-to-day fixes, the reorganization is done at once by a dedicated agent, in the background, without taking up the main session. `audit` reports `reorganize: true` and the reasons when this happens: a task near the topic limit, many topics in revalidation, many loose topics or topics concentrated under the same prefix, or a large current memory.
 
-- `maintain --run` salva uma cópia de `topics/` e `tasks/` em `memory/runtime/backups/` e inicia o agente sem interação. Ele só pode ler o projeto e usar os comandos do Lume, segue as regras de gestão acima e preserva decisões, restrições, correções e preferências do usuário. O registro da execução fica em `memory/runtime/maintenance-*.log`.
-- Com `maintain --enable-auto`, o próprio Lume inicia a manutenção no começo de uma sessão quando o `audit` pede reorganização, respeitando um intervalo mínimo (24 horas por padrão) e nunca a partir da sessão de manutenção. O disparo automático vem desligado: ele abre uma sessão de agente cobrada, então só deve ser ligado por pedido do usuário.
-- O agente roda no Claude Code, no Codex ou na CLI do Antigravity (`agy`). Por padrão, a manutenção automática usa o mesmo cliente da sessão que a disparou. Ao acionar `maintain --run` de dentro de uma sessão, passe sempre `--client` com o cliente da sessão atual (`claude`, `codex` ou `antigravity`), para não consumir cota de outro cliente sem o usuário saber. Na execução manual pelo terminal sem `--client`, ele usa o primeiro executável disponível.
-  - **Claude:** `claude -p` com o modelo `opus`, `--permission-mode dontAsk`, só leitura e os comandos do Lume liberados; edição de arquivos e acesso à web bloqueados.
-  - **Codex:** `codex exec` com `--sandbox workspace-write` e `-C memory/`, de modo que a única pasta gravável é a memória, e `--ephemeral` para não guardar a sessão. Usa o modelo configurado no próprio Codex.
-  - **Antigravity:** `agy --mode=accept-edits --sandbox -p`, executado com `memory/` como área de trabalho e usando o modelo configurado no próprio `agy`. Durante a execução, o Lume grava em `memory/.agents/hooks.json` um hook de guarda (`PreToolUse`, comando `guard`) que libera a leitura dos arquivos do projeto e os comandos do Lume que só mexem na memória, e nega todo o resto: edição direta de arquivos, web, navegador, subagentes e outros comandos. O hook é removido ao fim. Se o usuário usa apenas o App ou a IDE do Antigravity sem a CLI `agy` instalada, o Lume não troca de cliente sozinho e informa que é preciso instalar a CLI `agy` ou passar `--client claude` / `--client codex`.
-  - O Lume procura o executável no PATH e, se não achar, nos locais padrão (extensões do VS Code para Claude Code e ChatGPT/Codex; `%LOCALAPPDATA%/agy/bin` para `agy`). `status` mostra o caminho encontrado.
-  - Cliente (`session`, `claude`, `codex` ou `antigravity`), modelo e intervalo ficam em `memory/config.json`, na chave `maintenance`. Para outro executável, defina `LUME_AGENT_COMMAND` com uma lista JSON.
-- Se durante o trabalho você perceber que a memória está desatualizada ou inconsistente em muitos pontos, não corrija aos poucos: rode `maintain --run --client <cliente-da-sessão>` se o disparo automático estiver ligado ou se o usuário pedir. Caso contrário, aplique as regras de gestão no que estiver ligado à tarefa atual.
-- Enquanto `maintain --status` indicar `running: true`, não reorganize a memória; registros pontuais continuam permitidos, e a verificação de revisão evita que um sobrescreva o outro.
-- `maintain --restore` volta à cópia mais recente (ou à indicada) se a reorganização piorar a memória. As cinco cópias mais recentes são mantidas.
+- `maintain --run` saves a copy of `topics/` and `tasks/` in `memory/runtime/backups/` and starts the agent without interaction. It can only read the project and use the Lume commands, follows the management rules above, writes in the project language and preserves the user's decisions, constraints, corrections and preferences. The run log goes to `memory/runtime/maintenance-*.log`.
+- With `maintain --enable-auto`, Lume itself starts the maintenance at the beginning of a session when `audit` asks for reorganization, respecting a minimum interval (24 hours by default) and never from the maintenance session. Automatic triggering is off by default: it opens a billed agent session, so turn it on only when the user asks.
+- The agent runs in Claude Code, Codex or the Antigravity CLI (`agy`). By default, automatic maintenance uses the same client as the session that triggered it. When calling `maintain --run` from inside a session, always pass `--client` with the current session's client (`claude`, `codex` or `antigravity`), so you do not spend another client's quota without the user knowing. On a manual run from the terminal without `--client`, it uses the first available executable.
+  - **Claude:** `claude -p` with the `opus` model, `--permission-mode dontAsk`, with only reading and the Lume commands allowed; file editing and web access blocked.
+  - **Codex:** `codex exec` with `--sandbox workspace-write` and `-C memory/`, so that the only writable folder is the memory, and `--ephemeral` so the session is not kept. Uses the model configured in Codex itself.
+  - **Antigravity:** `agy --mode=accept-edits --sandbox -p`, run with `memory/` as the workspace and using the model configured in `agy` itself. During the run, Lume writes a guard hook in `memory/.agents/hooks.json` (`PreToolUse`, `guard` command) that allows reading the project files and the Lume commands that only touch the memory, and denies everything else: direct file edits, web, browser, subagents and other commands. The hook is removed at the end. If the user only uses the Antigravity App or IDE without the `agy` CLI installed, Lume does not switch clients on its own and says that the `agy` CLI must be installed or `--client claude` / `--client codex` passed.
+  - Lume looks for the executable on the PATH and, if not found, in the standard locations (VS Code extensions for Claude Code and ChatGPT/Codex; `%LOCALAPPDATA%/agy/bin` for `agy`). `status` shows the path found.
+  - Client (`session`, `claude`, `codex` or `antigravity`), model and interval live in `memory/config.json`, under the `maintenance` key. For another executable, set `LUME_AGENT_COMMAND` to a JSON list.
+- If while working you notice the memory is outdated or inconsistent in many places, do not fix it bit by bit: run `maintain --run --client <session-client>` if automatic triggering is on or if the user asks. Otherwise, apply the management rules to what is linked to the current task.
+- While `maintain --status` shows `running: true`, do not reorganize the memory; one-off records are still allowed, and the revision check keeps one from overwriting the other.
+- `maintain --restore` goes back to the most recent backup (or the given one) if the reorganization made the memory worse. The five most recent backups are kept.
 
-## Compactação
+## Compaction
 
-Um hook não consegue fazer o modelo agir antes da compactação, então o Lume protege o que ainda não foi registrado em três momentos:
+A hook cannot make the model act before compaction, so Lume protects what has not been recorded yet at three moments:
 
-1. **Antes (`PreCompact`).** Nos dois clientes, o Lume salva em `memory/runtime/pre-compact.json` a tarefa ativa e o texto dos eventos pendentes. No Claude Code, também devolve instruções para o resumo da compactação preservar decisões, correções, resultados, trabalhos em andamento, pedidos não atendidos e o próximo passo. O hook do Codex não aceita instruções para o resumo; lá o Lume troca o texto do resumo pela opção `compact_prompt`, com o pedido padrão do Codex mais as mesmas instruções (fixas, sem a contagem de eventos pendentes). O texto vai em `.codex/config.toml` do projeto, gravado pelo `install`, ou, com `install --session-only`, pelo lançador `run codex`.
-2. **Depois (`PostCompact`).** Quando o cliente entrega o resumo gerado (o Claude Code entrega), ele é guardado em `memory/runtime/last-compact-summary.md`.
-3. **Na retomada (`SessionStart` com origem `compact`, ou detecção no Antigravity).** O contexto injetado pede que, antes de continuar o pedido, você leia os eventos pendentes, o resumo e o estado salvo, registre com `note` e `progress` o que ainda não está na memória e marque os eventos como revisados. No Antigravity, como não há evento `PreCompact`, o Lume detecta a compactação quando `SessionStart` dispara de novo numa conversa que já teve pedidos ou quando `initialNumSteps` diminui em `PreInvocation`, salvando `memory/runtime/pre-compact.json` e injetando o aviso na retomada. Faça isso em poucas chamadas.
+1. **Before (`PreCompact`).** In both clients, Lume saves the active task and the text of the pending events in `memory/runtime/pre-compact.json`. In Claude Code, it also returns instructions for the compaction summary to preserve decisions, corrections, results, work in progress, unfulfilled requests and the next step. The Codex hook does not accept instructions for the summary; there Lume replaces the summary prompt through the `compact_prompt` option, with the default Codex request plus the same instructions (fixed, without the pending event count). The text goes into the project's `.codex/config.toml`, written by `install`, or, with `install --session-only`, by the `run codex` launcher.
+2. **After (`PostCompact`).** When the client delivers the generated summary (Claude Code does), it is stored in `memory/runtime/last-compact-summary.md`.
+3. **On resuming (`SessionStart` with source `compact`, or detection in Antigravity).** The injected context asks you, before continuing the request, to read the pending events, the summary and the saved state, record with `note` and `progress` what is not in memory yet and mark the events as reviewed. In Antigravity, since there is no `PreCompact` event, Lume detects compaction when `SessionStart` fires again in a conversation that already had requests or when `initialNumSteps` drops in `PreInvocation`, saving `memory/runtime/pre-compact.json` and injecting the notice on resume. Do this in a few calls.
 
-A melhor proteção continua sendo registrar decisões e resultados no momento em que surgem, como pedem as regras de gestão.
+The best protection is still to record decisions and results the moment they come up, as the management rules ask.
 
-## Assunto
+## Topic
 
 ```json
 {
-  "id": "app/banco/indice-de-pedidos",
-  "title": "Índice na tabela de pedidos",
+  "id": "app/database/orders-index",
+  "title": "Index on the orders table",
   "kind": "observation",
   "state": "current",
-  "body": "A consulta de pedidos por cliente ficou 20 vezes mais rápida com o novo índice.",
-  "aliases": ["app/banco/indice-pedidos-por-cliente"],
+  "body": "The orders-by-customer query became 20 times faster with the new index.",
+  "aliases": ["app/database/orders-by-customer-index"],
   "evidence": [
-    {"source": "Medição da consulta", "file": "docs/medicoes/indice-pedidos.md"},
-    {"source": "Registro de versões", "file": "CHANGELOG.md", "append_only": true}
+    {"source": "Query measurement", "file": "docs/measurements/orders-index.md"},
+    {"source": "Changelog", "file": "CHANGELOG.md", "append_only": true}
   ]
 }
 ```
 
-Tipos aceitos são `fact`, `estimate`, `hypothesis`, `decision`, `constraint`, `blocker` e `observation`. Estados graváveis são `current`, `conflict`, `resolved` e `superseded`. O estado efetivo `revalidate` é calculado na consulta. Evidência com `file` usa caminho relativo ao projeto. Para uma evidência recém-verificada, omita `sha256` (e `size`) e o Lume registra a impressão digital do arquivo atual. Preserve o hash original se você ainda precisa verificar o conteúdo. Para uma fonte não local, use apenas `source`. Um conflito exige duas evidências.
+Accepted kinds are `fact`, `estimate`, `hypothesis`, `decision`, `constraint`, `blocker` and `observation`. Writable states are `current`, `conflict`, `resolved` and `superseded`. The effective state `revalidate` is computed on read. Evidence with `file` uses a path relative to the project. For freshly checked evidence, omit `sha256` (and `size`) and Lume records the fingerprint of the current file. Keep the original hash if you still need to check the content. For a non-local source, use only `source`. A conflict requires two evidence items.
 
-Ao usar `put`, leia o registro com `get` e envie seu campo `revision` com o JSON completo. Use o mesmo endereço se duas notas respondem à mesma pergunta sobre o mesmo objeto nas mesmas condições. Se uma revisão divergir, releia e concilie antes de tentar de novo.
+When using `put`, read the record with `get` and send its `revision` field with the full JSON. Use the same address if two notes answer the same question about the same object under the same conditions. If a revision mismatches, read again and reconcile before trying again.
 
-## Tarefa
+## Task
 
 ```json
 {
-  "id": "acelerar-consultas",
-  "title": "Acelerar consultas lentas",
+  "id": "speed-up-queries",
+  "title": "Speed up slow queries",
   "state": "active",
-  "body": "Reduzir o tempo das consultas mais lentas do aplicativo.",
-  "milestone": "A consulta de pedidos por cliente ganhou um índice.",
-  "next": "Medir a consulta do relatório mensal.",
-  "topics": ["app/banco/indice-de-pedidos"],
-  "attempts": ["O cache em memória não reduziu o tempo da primeira consulta."]
+  "body": "Reduce the time of the app's slowest queries.",
+  "milestone": "The orders-by-customer query got an index.",
+  "next": "Measure the monthly report query.",
+  "topics": ["app/database/orders-index"],
+  "attempts": ["The in-memory cache did not reduce the time of the first query."]
 }
 ```
 
-Estados de tarefa são `active`, `blocked` e `done`. O campo `next` é obrigatório para tarefas abertas. Mantenha fatos verificáveis sobre outros arquivos nos assuntos referenciados, evitando copiá-los como afirmações vigentes no texto da tarefa.
+Task states are `active`, `blocked` and `done`. The `next` field is required for open tasks. Keep verifiable facts about other files in the referenced topics, instead of copying them as current statements into the task text.
 
-## Revisão automática
+## Automatic review
 
-O Lume guarda uma fila local e limitada de trechos de instruções e resultados observáveis de comandos. Ela pode conter texto sensível mesmo com o filtro de padrões comuns. Evite gravar credenciais nos registros e trate os eventos como informações históricas. As instruções atuais do usuário prevalecem.
+Lume keeps a local, bounded queue of excerpts of instructions and observable command results. It may contain sensitive text even with the filter for common patterns. Avoid writing credentials into the records and treat the events as historical information. The user's current instructions take precedence.
 
-A cada pedido do usuário, o hook informa quantos eventos aguardam revisão. Durante o trabalho do turno, antes de escrever a resposta final, leia os eventos pendentes. Concilie as correções e fatos relevantes nos endereços canônicos. Consulte a evidência original quando precisar confirmá-los. Depois marque como revisados os eventos efetivamente tratados, inclusive os que não merecem virar memória; `review --all` marca de uma vez todos os pendentes e só deve ser usado depois de ler a lista inteira. O Lume não bloqueia o encerramento do turno.
+On every user request, the hook reports how many events await review. While working on the turn, before writing the final answer, read the pending events. Reconcile the relevant corrections and facts into the canonical addresses. Check the original evidence when you need to confirm them. Then mark as reviewed the events actually handled, including those not worth turning into memory; `review --all` marks all pending events at once and should only be used after reading the whole list. Lume does not block the end of the turn.
 
-## Discrição
+## Discretion
 
-O Lume funciona em segundo plano. Responda ao pedido do usuário sem relatar as leituras, os registros ou as revisões feitas no Lume. Fale do Lume quando o usuário perguntar sobre ele ou quando o `AGENTS.md` exigir um aviso na primeira resposta de uma sessão do Codex ou do Antigravity por falta de contexto automático.
+Lume works in the background. Answer the user's request without reporting the reads, records or reviews done in Lume. Talk about Lume when the user asks about it or when `AGENTS.md` requires a notice in the first answer of a Codex or Antigravity session because the automatic context is missing.

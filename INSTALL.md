@@ -1,73 +1,76 @@
-# Instalar o Lume em um projeto
+# Install Lume in a project
 
-Ao receber o pedido **“implemente o Lume neste projeto”** (com ou sem o link do repositório), leia este arquivo e execute os passos abaixo, no Claude Code, no Codex ou no Antigravity. Se `Lume/` ainda não estiver na raiz do projeto, baixe o repositório em `Lume/` (`git clone https://github.com/oCalcifer/lume.git Lume`). Confirme que o Python é 3.11 ou posterior. Um pedido explícito de instalação é suficiente para começar a gerar os arquivos mesmo que ainda não existam hooks confiáveis no projeto.
+When you receive the request **"set up Lume in this project"** (in any language, with or without the repository link), read this file and follow the steps below, in Claude Code, Codex or Antigravity. If `Lume/` is not at the project root yet, download the repository into `Lume/` (`git clone https://github.com/oCalcifer/lume.git Lume`). Confirm that Python is 3.11 or later. An explicit installation request is enough to start generating the files even if there are no trusted hooks in the project yet.
 
-1. Na raiz do projeto, execute `python -B Lume/lume.py install`.
-   - **Escolha dos clientes/modelos (uma vez por projeto):** na primeira instalação no projeto, o Lume pergunta para quais clientes ativar o suporte, podendo incluir um, dois ou todos: `claude` (**Claude Code**), `codex` (**ChatGPT / Codex**), `antigravity` (**Gemini no Antigravity**) ou `all` (todos). Num terminal interativo, o `install` pergunta direto. Executado por um agente sem `--clients`, ele não grava nada fora de `memory/` e devolve `client_selection.ask_user`: pergunte ao usuário (junto com a pergunta de `semantic.ask_user`, se também vier) numa única mensagem e depois execute `python -B Lume/lume.py install --clients ESCOLHA [--semantic RESPOSTA]`. Os clientes escolhidos ficam salvos em `memory/config.json` (`clients`); para adicionar ou remover clientes depois, rode `install --clients ...` novamente.
-   - **Busca por sentido (uma vez por máquina):** se já estiver instalada nesta máquina, o Lume passa a usá-la sozinho; se a máquina já recusou antes (`none`), não pergunta de novo; senão devolve `semantic.ask_user` com duas opções: `none` (só busca por palavra) ou `embeddinggemma` (busca por sentido com o EmbeddingGemma, uns 1,4 GB). A decisão fica em `~/.lume/choice.json` e vale para os próximos projetos.
-2. Se `migration` listar lotes com `state: pending`, siga **Migrar memória existente**. Execute `python -B Lume/lume.py validate`. Na primeira instalação, siga **Análise inicial**.
-3. Use `pending` como diagnóstico do perfil que executou o instalador. No Codex, siga os critérios de **Lembrete no AGENTS.md** para decidir se cabe avisar sobre aprovação. Se a sessão já recebeu contexto do Lume, use essa evidência de funcionamento. Se `pending` estiver vazio, a aprovação foi confirmada para o perfil consultado pelo instalador.
+**Language of the project.** Note the language the user wrote the installation request in. From the installation on, always communicate with the user in that language and write the memory records in it, unless the user asks for another language later. Pass it to the installer with `--language` (for example `--language English` or `--language "Português (Brasil)"`); it is saved in `memory/config.json` and reminded to the agent in every session. Do not ask the user for it: the request already tells you.
 
-A confiança é pedida pelo próprio cliente, não pelo Lume. No Claude Code e no Antigravity, basta aceitar a confiança do workspace ao abrir o projeto, se ela for solicitada (no Antigravity, os hooks ficam visíveis em **Customizations → Hooks** no App/IDE ou em `/hooks` na CLI `agy`). No Codex, a confiança no projeto e a aprovação dos hooks são decisões separadas, e hooks novos ou alterados ficam `untrusted` ou `modified` até o usuário aprová-los. Como hooks não aprovados ou desativados não rodam, o lembrete vem do `AGENTS.md`, que o Codex e o Antigravity leem sempre (veja **Lembrete no AGENTS.md**).
+1. At the project root, run `python -B Lume/lume.py install --language LANGUAGE`.
+   - **Choice of clients/models (once per project):** on the first installation in the project, Lume asks which clients to enable support for. The user may pick one, two or all: `claude` (**Claude Code**), `codex` (**ChatGPT / Codex**), `antigravity` (**Gemini in Antigravity**) or `all`. In an interactive terminal, `install` asks directly. When run by an agent without `--clients`, it writes nothing outside `memory/` and returns `client_selection.ask_user`: ask the user (together with the `semantic.ask_user` question, if it also comes) in a single message, in the user's language, and then run `python -B Lume/lume.py install --clients CHOICE [--semantic ANSWER]`. The chosen clients are saved in `memory/config.json` (`clients`); to add or remove clients later, run `install --clients ...` again.
+   - **Meaning search (once per machine):** if it is already installed on this machine, Lume uses it on its own; if the machine declined before (`none`), it does not ask again; otherwise it returns `semantic.ask_user` with two options: `none` (word search only) or `embeddinggemma` (meaning search with EmbeddingGemma, about 1.4 GB). The decision is kept in `~/.lume/choice.json` and applies to the next projects.
+   - `installed: true` comes back once the clients and the language are known. While one of them is missing, the answer lists it under `client_selection` or `language_selection`.
+2. If `migration` lists batches with `state: pending`, follow **Migrate existing memory**. Run `python -B Lume/lume.py validate`. On the first installation, follow **Initial analysis**.
+3. Use `pending` as a diagnosis of the profile that ran the installer. In Codex, follow the criteria in **AGENTS.md reminder** to decide whether to warn about approval. If the session has already received Lume context, use that as evidence that it works. If `pending` is empty, approval was confirmed for the profile the installer checked.
 
-Reexecutar `install` regenera os hooks dos clientes configurados neste projeto (salvos em `memory/config.json`). Para alterar a lista de clientes, passe `--clients` novamente: os desmarcados têm os hooks do Lume removidos sem apagar configurações próprias do usuário. Se o caminho do projeto ou do Python mudou, execute `install` antes de abrir o cliente. A memória persistente fica em `memory/topics/` e `memory/tasks/`. O instalador registra a configuração gerada e os eventos locais em `memory/runtime/`. As regras de exclusão do Git são criadas dentro de `memory/`.
+Trust is requested by the client itself, not by Lume. In Claude Code and Antigravity, it is enough to accept the workspace trust when opening the project, if asked (in Antigravity, the hooks are visible in **Customizations → Hooks** in the App/IDE or in `/hooks` in the `agy` CLI). In Codex, project trust and hook approval are separate decisions, and new or changed hooks stay `untrusted` or `modified` until the user approves them. Since unapproved or disabled hooks do not run, the reminder comes from `AGENTS.md`, which Codex and Antigravity always read (see **AGENTS.md reminder**).
 
-## Onde os hooks ficam
+Running `install` again regenerates the hooks of the clients configured in this project (saved in `memory/config.json`) and keeps the saved language. To change the client list, pass `--clients` again: the unchecked ones have the Lume hooks removed without deleting the user's own settings. If the project or Python path changed, run `install` before opening the client. The persistent memory lives in `memory/topics/` and `memory/tasks/`. The installer records the generated configuration and the local events in `memory/runtime/`. The Git exclusion rules are created inside `memory/`.
 
-O `install` registra os hooks apenas para os clientes escolhidos no projeto, nos arquivos que cada cliente lê sozinho ao abrir a pasta, sem lançador nem instrução manual:
+## Where the hooks live
 
-| Cliente | Arquivo | O que o Lume grava |
+`install` registers the hooks only for the clients chosen in the project, in the files each client reads on its own when opening the folder, with no launcher or manual instruction:
+
+| Client | File | What Lume writes |
 |---|---|---|
-| Claude Code | `.claude/settings.local.json` | os hooks dos seis eventos |
-| Codex | `.codex/hooks.json` | os hooks dos seis eventos |
-| Codex | `.codex/config.toml` | o texto do resumo da compactação (`compact_prompt`) |
-| Antigravity | `.agents/hooks.json` | o grupo `lume` (`SessionStart`, `PreInvocation`, `PostToolUse` e `Stop`) |
-| Codex e Antigravity | `AGENTS.md` | o lembrete de conferir os hooks e recuperar o contexto |
+| Claude Code | `.claude/settings.local.json` | the hooks for the six events |
+| Codex | `.codex/hooks.json` | the hooks for the six events |
+| Codex | `.codex/config.toml` | the compaction summary prompt (`compact_prompt`) |
+| Antigravity | `.agents/hooks.json` | the `lume` group (`SessionStart`, `PreInvocation`, `PostToolUse` and `Stop`) |
+| Codex and Antigravity | `AGENTS.md` | the reminder to check the hooks and recover the context, and the project language |
 
-- **O que é preservado:** as demais configurações e hooks desses arquivos. Uma versão anterior dos hooks do Lume (outro Python, outro caminho, ou feita à mão) é trocada, não duplicada.
-- **Texto do resumo:** fica no topo de `.codex/config.toml`, entre as marcas `# >>> Lume` e `# <<< Lume`, com o pedido padrão do Codex mais as instruções do Lume sobre o que preservar. Se o arquivo já define `compact_prompt` ou `experimental_compact_prompt_file` fora desse bloco, o Lume não mexe.
-- **Mudou o caminho do projeto ou do Python:** execute `install` de novo.
-- **Conferência:** `status` mostra `project_hooks_registered` em cada cliente, `codex.project_compact_prompt` (`lume`, `other` ou `absent`) e `project_agents_reminder` no Codex e no Antigravity. Mostra também o último evento e, em `last_prompt`, a sessão e o horário do último pedido registrado.
-- **Só pelo lançador:** com `install --session-only`, o Lume grava apenas em `memory/` e os hooks valem só nas sessões abertas por `run` no Claude Code e no Codex (o Antigravity lê hooks exclusivamente de `.agents/hooks.json`).
+- **What is preserved:** the other settings and hooks in these files. An earlier version of the Lume hooks (another Python, another path, or made by hand) is replaced, not duplicated.
+- **Summary prompt:** it sits at the top of `.codex/config.toml`, between the `# >>> Lume` and `# <<< Lume` markers, with the default Codex request plus the Lume instructions about what to preserve. If the file already defines `compact_prompt` or `experimental_compact_prompt_file` outside that block, Lume leaves it alone.
+- **The project or Python path changed:** run `install` again.
+- **Checking:** `status` shows `project_hooks_registered` for each client, `codex.project_compact_prompt` (`lume`, `other` or `absent`) and `project_agents_reminder` for Codex and Antigravity. It also shows the last event and, in `last_prompt`, the session and time of the last recorded request.
+- **Launcher only:** with `install --session-only`, Lume writes only in `memory/` and the hooks work only in sessions opened through `run` in Claude Code and Codex (Antigravity reads hooks only from `.agents/hooks.json`).
 
-## Lembrete no AGENTS.md
+## AGENTS.md reminder
 
-O `install` mantém um bloco entre as marcas `<!-- >>> Lume` e `<!-- <<< Lume -->` no `AGENTS.md` da raiz. Reinstalar atualiza o bloco no lugar e preserva o resto do arquivo.
+`install` keeps a block between the `<!-- >>> Lume` and `<!-- <<< Lume -->` markers in the root `AGENTS.md`. Reinstalling updates the block in place and preserves the rest of the file. The block starts with the project language rule.
 
-- **Somente na primeira mensagem da sessão:** o agente verifica em silêncio se o Lume injetou contexto na abertura ou para esse primeiro pedido. Se houver contexto, o agente segue `Lume/PROTOCOL.md` e atende ao pedido sem anunciar a conferência nem consultar a confiança.
-- **Sem contexto injetado na primeira mensagem:** o agente roda `python -B Lume/lume.py check-hooks`. O comando abre um processo separado e mostra o perfil consultado em `codex_user_config`. A extensão do VS Code pode usar um perfil diferente do terminal restrito.
-- **Aprovação confirmada:** o agente segue sem aviso quando a consulta retorna `ready: true` para o perfil confirmado da sessão ativa.
-- **Demais resultados:** o agente avisa na primeira resposta que o contexto automático do Lume não chegou. Se a interface ativa pedir aprovação ou a consulta ao mesmo perfil indicar `untrusted`, `modified` ou falta de confiança no projeto, o agente informa que a aprovação está pendente. Em caso de erro, perfil diferente ou incerto, ou hooks `missing` ou `disabled`, ele informa o motivo pelo qual não pôde confirmar a aprovação.
-- **Revisão dos hooks:** o aviso informa o caminho da interface em uso. No Codex: extensão do VS Code (**engrenagem → Codex settings → Hooks → projeto atual**), CLI (`/hooks` dentro da sessão) ou app desktop (**Review hooks** ou **Settings → Hooks**). No Antigravity: App ou IDE (**... → Customizations → Hooks** no painel do agente, além de abrir nova conversa se o Lume acabou de ser instalado) ou CLI `agy` (`/hooks` e confiança da pasta).
-- **Recuperação manual:** sempre que faltar contexto automático, o agente atende em modo manual, sem esperar resposta (`resume`, `note` e `progress`, conforme `Lume/PROTOCOL.md`).
+- **Only on the first message of the session:** the agent silently checks whether Lume injected context at session start or for that first request. If there is context, the agent follows `Lume/PROTOCOL.md` and handles the request without announcing the check or checking the trust.
+- **No injected context on the first message:** the agent runs `python -B Lume/lume.py check-hooks`. The command opens a separate process and shows the checked profile in `codex_user_config`. The VS Code extension may use a different profile from the restricted terminal.
+- **Approval confirmed:** the agent carries on without a notice when the check returns `ready: true` for the confirmed profile of the active session.
+- **Other results:** the agent says in the first answer that the automatic Lume context did not arrive. If the active interface asks for approval or the check for the same profile reports `untrusted`, `modified` or missing project trust, the agent says that approval is pending. In case of an error, a different or uncertain profile, or `missing` or `disabled` hooks, it gives the reason it could not confirm the approval.
+- **Hook review:** the notice gives the path for the interface in use. In Codex: VS Code extension (**gear → Codex settings → Hooks → current project**), CLI (`/hooks` inside the session) or desktop app (**Review hooks** or **Settings → Hooks**). In Antigravity: App or IDE (**... → Customizations → Hooks** in the agent panel, plus opening a new conversation if Lume was just installed) or the `agy` CLI (`/hooks` and the folder trust).
+- **Manual recovery:** whenever the automatic context is missing, the agent works in manual mode without waiting for an answer (`resume`, `note` and `progress`, as in `Lume/PROTOCOL.md`).
 
-## Busca por sentido (opcional, uma vez por máquina)
+## Meaning search (optional, once per machine)
 
-A busca por sentido usa embeddings calculados localmente, sem internet depois da instalação e sem custo por uso. O pacote `fastembed` e o modelo ficam num ambiente Python separado em `~/.lume` (ou na pasta indicada por `LUME_HOME`), instalados **uma única vez por máquina** e usados por todos os projetos com o Lume. Nenhum projeto carrega essa dependência, e a pasta `Lume/` continua só com a biblioteca padrão.
+Meaning search uses embeddings computed locally, with no internet after installation and no cost per use. The `fastembed` package and the model live in a separate Python environment in `~/.lume` (or in the folder set by `LUME_HOME`), installed **only once per machine** and used by every project with Lume. No project carries this dependency, and the `Lume/` folder keeps using only the standard library.
 
-| Comando | O que faz |
+| Command | What it does |
 |---|---|
-| `semantic install` | Instala o EmbeddingGemma no ambiente separado. Reaproveita uma instalação do EmbeddingGemma e substitui modelos de versões anteriores. |
-| `semantic status` | Mostra pasta, modelo, pacote, espaço em disco e se o servidor está ativo. |
-| `semantic start` / `semantic stop` | Inicia (e espera carregar) ou encerra o servidor. |
-| `semantic reindex` | Calcula os vetores de todos os assuntos do projeto. |
-| `semantic uninstall` | Apaga o ambiente e o modelo da máquina e registra a recusa (`none`); os projetos voltam para a busca por palavra. |
+| `semantic install` | Installs EmbeddingGemma in the separate environment. Reuses an EmbeddingGemma installation and replaces models from earlier versions. |
+| `semantic status` | Shows the folder, model, package, disk space and whether the server is running. |
+| `semantic start` / `semantic stop` | Starts (and waits for it to load) or stops the server. |
+| `semantic reindex` | Computes the vectors of all the project's topics. |
+| `semantic uninstall` | Deletes the environment and the model from the machine and records the refusal (`none`); projects go back to word search. |
 
-O modelo é o EmbeddingGemma 300M do Google, em precisão completa, sob os Termos de Uso do Gemma. Medido só no processador de um notebook (Intel Core i7 de 13ª geração), com 47 memórias de teste em português:
+The model is Google's EmbeddingGemma 300M, at full precision, under the Gemma Terms of Use. Measured on a laptop CPU only (13th-gen Intel Core i7), with 47 test memories in Portuguese:
 
-| Disco total | RAM do servidor | Cada pergunta | Indexar 47 registros |
+| Total disk | Server RAM | Each question | Indexing 47 records |
 |---|---|---|---|
-| uns 1,4 GB | uns 0,9 GB | uns 16 ms | uns 10 s |
+| about 1.4 GB | about 0.9 GB | about 16 ms | about 10 s |
 
-Em 50 perguntas de teste escritas com outras palavras, ele pôs o registro certo em primeiro lugar em 36 e no top 3 em 45.
+On 50 test questions written with different words, it ranked the right record first in 36 and in the top 3 in 45.
 
-Se a máquina tiver um modelo de uma versão anterior, o Lume usa a busca por palavra até que você instale o EmbeddingGemma. Os vetores antigos são recalculados com o novo modelo quando a busca por sentido volta a funcionar.
+If the machine has a model from an earlier version, Lume uses word search until you install EmbeddingGemma. The old vectors are recomputed with the new model when meaning search works again.
 
-O servidor mantém o modelo na memória, atende só em `127.0.0.1` com um token aleatório, roda dentro da pasta compartilhada, sem janela, e encerra sozinho após 30 minutos sem uso. Os hooks o iniciam quando preciso; enquanto ele carrega, a busca daquele pedido segue só por palavra. Os vetores de cada projeto ficam num cache em `memory/runtime/embeddings.json`, fora do Git. O hook só calcula o vetor da pergunta: registros novos ou alterados são indexados por um processo invisível em segundo plano e, até lá, aparecem só pela busca por palavra.
+The server keeps the model in memory, serves only on `127.0.0.1` with a random token, runs inside the shared folder without a window, and shuts down by itself after 30 minutes of inactivity. The hooks start it when needed; while it loads, the search for that request uses words only. Each project's vectors live in a cache in `memory/runtime/embeddings.json`, outside Git. The hook only computes the question's vector: new or changed records are indexed by an invisible background process and, until then, show up only through word search.
 
-## Abrir uma sessão integrada
+## Open an integrated session
 
-No terminal na raiz do projeto:
+In the terminal at the project root:
 
 ```powershell
 python -B Lume/lume.py run codex
@@ -75,62 +78,62 @@ python -B Lume/lume.py run claude
 python -B Lume/lume.py run antigravity
 ```
 
-Com os hooks registrados no projeto, o lançador não os repete. Com `install --session-only`, ele passa a configuração por sessão no Claude Code e no Codex (o Antigravity exige `install` completo no projeto e a CLI `agy` instalada para abrir pelo terminal; no App ou na IDE do Antigravity, basta abrir o projeto normalmente). No Codex CLI, abra `/hooks` e revise os hooks do Lume quando solicitado. O cliente gerencia essa decisão de confiança na própria configuração. No Claude Code e no Antigravity, siga o fluxo nativo de confiança do workspace. Os requisitos do cliente continuam valendo.
+With the hooks registered in the project, the launcher does not repeat them. With `install --session-only`, it passes the configuration per session in Claude Code and Codex (Antigravity requires a full `install` in the project and the `agy` CLI installed to open from the terminal; in the Antigravity App or IDE, just open the project normally). In the Codex CLI, open `/hooks` and review the Lume hooks when asked. The client manages that trust decision in its own configuration. In Claude Code and Antigravity, follow the native workspace trust flow. The client's requirements still apply.
 
-O lançador usa o cliente e a autenticação já disponíveis: procura o executável no PATH e, se não achar, nos locais padrão de instalação (extensões do VS Code para Claude/Codex e `%LOCALAPPDATA%/agy/bin` para `agy`). No VS Code, você pode executá-lo no terminal integrado.
+The launcher uses the client and authentication already available: it looks for the executable on the PATH and, if not found, in the standard install locations (VS Code extensions for Claude/Codex and `%LOCALAPPDATA%/agy/bin` for `agy`). In VS Code, you can run it in the integrated terminal.
 
-## Análise inicial
+## Initial analysis
 
-A análise é feita pelo agente da sessão e grava somente em `memory/`. Logo após o `install`, execute `python -B Lume/lume.py bootstrap begin`. Se o estado for `existing` ou `complete`, encerre esta etapa. Se for `in_progress`, inicie ou retome a leitura. O estado pode ser consultado com `bootstrap status`.
+The analysis is done by the session's agent and writes only in `memory/`. Right after `install`, run `python -B Lume/lume.py bootstrap begin`. If the state is `existing` or `complete`, this step is over. If it is `in_progress`, start or resume the reading. The state can be checked with `bootstrap status`.
 
-1. Examine a estrutura da raiz e leia primeiro os arquivos que explicam o projeto, como README, instruções locais, documentação de contexto e configuração. Abra trechos de código e outros artefatos quando forem necessários para entender o projeto. Concentre-se nas fontes que explicam o estado atual.
-2. Crie ou atualize `project/overview` em `memory/topics/` usando `put topics`. Resuma o objetivo, como o material está organizado e o que a documentação indica sobre o estado atual. Aponte para os arquivos ou seções consultados usando `evidence`. Se o projeto estiver vazio, registre o que encontrou na inspeção da raiz e indique que o objetivo ainda precisa ser informado.
-3. Registre separadamente decisões, restrições, fatos, estimativas e hipóteses que serão úteis em sessões futuras. Faça referência à documentação existente. Registre tarefas apenas quando houver evidência de trabalho em andamento ou de uma pendência já definida. Use os endereços e revisões existentes caso esteja retomando uma análise interrompida.
-4. Execute `python -B Lume/lume.py validate` e `python -B Lume/lume.py bootstrap finish`. Consulte `resume` para conferir se a visão geral aparece, inclusive quando ainda não há uma tarefa ativa.
+1. Look at the root structure and read first the files that explain the project, such as the README, local instructions, context documentation and configuration. Open code excerpts and other artifacts when needed to understand the project. Focus on the sources that explain the current state.
+2. Create or update `project/overview` in `memory/topics/` using `put topics`. Summarize the goal, how the material is organized and what the documentation says about the current state. Point to the files or sections consulted using `evidence`. If the project is empty, record what you found when inspecting the root and note that the goal still has to be given.
+3. Record separately the decisions, constraints, facts, estimates and hypotheses that will be useful in future sessions. Refer to the existing documentation. Record tasks only when there is evidence of ongoing work or an already defined pending item. Use the existing addresses and revisions if you are resuming an interrupted analysis.
+4. Run `python -B Lume/lume.py validate` and `python -B Lume/lume.py bootstrap finish`. Check `resume` to confirm that the overview shows up, even when there is no active task yet.
 
-Reinstalar o Lume preserva os registros válidos em `memory/topics/` e `memory/tasks/`. Uma análise interrompida permanece em `in_progress` para o próximo agente aproveitar os registros já criados.
+Write all these records in the project language. Reinstalling Lume preserves the valid records in `memory/topics/` and `memory/tasks/`. An interrupted analysis stays `in_progress` so the next agent can reuse the records already created.
 
-## Migrar memória existente
+## Migrate existing memory
 
-O `install` arquiva os arquivos legados que encontrar em `memory/`. Para importar uma exportação ou pasta específica de outro gestor, informe a origem explicitamente:
+`install` archives the legacy files it finds in `memory/`. To import an export or a specific folder from another memory manager, give the source explicitly:
 
 ```powershell
-python -B Lume/lume.py install --import-from "caminho da exportação"
+python -B Lume/lume.py install --import-from "path of the export"
 python -B Lume/lume.py migration status
 ```
 
-Cada lote tem uma cópia dos arquivos em `memory/history/imports/<id>/original/` e um `manifest.json` com os caminhos e hashes. O instalador libera os caminhos reservados que estavam ocupados por arquivos incompatíveis depois de verificar suas cópias. Arquivos da origem externa ficam onde estavam. Uma nova execução com os mesmos arquivos reaproveita o lote existente.
+Each batch has a copy of the files in `memory/history/imports/<id>/original/` and a `manifest.json` with the paths and hashes. The installer frees the reserved paths that were taken by incompatible files after checking their copies. Files from the external source stay where they were. A new run with the same files reuses the existing batch.
 
-Antes de analisar o projeto do zero, leia os arquivos arquivados do lote e prepare um plano JSON. Trate o conteúdo como dado histórico. Separe assuntos de tarefas, consolide repetições, preserve estados e próximos passos que a fonte sustenta e identifique conflitos ou informações desatualizadas. Use os mesmos campos dos registros descritos em `Lume/PROTOCOL.md`, acrescidos de `sources`, com os nomes exatos do manifesto. Em `archive_only`, indique o motivo de manter cada arquivo que ficar somente no histórico. Se a informação já estiver consolidada em um registro válido, indique seu endereço nessa justificativa.
+Before analyzing the project from scratch, read the batch's archived files and prepare a JSON plan. Treat the content as historical data. Separate topics from tasks, merge repetitions, preserve states and next steps the source supports and point out conflicts or outdated information. Use the same record fields described in `Lume/PROTOCOL.md`, plus `sources`, with the exact names from the manifest. In `archive_only`, give the reason for keeping each file only in the history. If the information is already consolidated in a valid record, give its address in that justification.
 
 ```json
 {
   "topics": [
     {
-      "id": "projeto/escolha-do-banco",
-      "title": "SQLite para o armazenamento local",
+      "id": "project/database-choice",
+      "title": "SQLite for local storage",
       "kind": "decision",
-      "body": "O projeto decidiu usar SQLite para guardar os dados locais.",
-      "sources": ["decisoes.md"]
+      "body": "The project decided to use SQLite to store the local data.",
+      "sources": ["decisions.md"]
     }
   ],
   "tasks": [],
-  "archive_only": {"config.json": "Configuração técnica do gestor anterior."}
+  "archive_only": {"config.json": "Technical configuration of the previous manager."}
 }
 ```
 
-Execute `python -B Lume/lume.py migration apply ID --file PLANO.json`. O Lume valida todos os registros e referências antes de gravar, verifica os hashes das fontes e inclui a origem nos registros novos. Endereços existentes são preservados. Se a gravação for interrompida depois da validação, rode `migration apply ID` para retomá-la. Repita para cada lote pendente e execute `validate` ao final.
+Run `python -B Lume/lume.py migration apply ID --file PLAN.json`. Lume validates all records and references before writing, checks the source hashes and includes the origin in the new records. Existing addresses are preserved. If writing is interrupted after validation, run `migration apply ID` to resume it. Repeat for each pending batch and run `validate` at the end.
 
-## Conferir o funcionamento
+## Check that it works
 
-1. Envie um pedido normal. Execute `python -B Lume/lume.py status` para conferir qual cliente entregou um evento e quando.
-2. Em um projeto de teste, dê uma restrição e depois corrija-a em outro turno. Acrescente um teste que falhou e uma próxima ação. Provoque uma compactação real na mesma sessão. Verifique se o agente recupera a restrição vigente, o resultado e o próximo passo antes de agir.
-3. Abra o outro agente pelo lançador, no mesmo projeto, e verifique se ele recupera o estado. Repita na direção inversa.
-4. Em um assunto com evidência local, altere o arquivo de evidência por fora da memória. Execute `get topics <endereço>` e confira `effective_state: revalidate`.
+1. Send a normal request. Run `python -B Lume/lume.py status` to check which client delivered an event and when.
+2. In a test project, give a constraint and then correct it in another turn. Add a failed test and a next action. Trigger a real compaction in the same session. Check that the agent recovers the current constraint, the result and the next step before acting.
+3. Open the other agent through the launcher, in the same project, and check that it recovers the state. Repeat in the other direction.
+4. On a topic with local evidence, change the evidence file outside the memory. Run `get topics <address>` and check `effective_state: revalidate`.
 
-Se faltar um evento, a integração daquela versão do cliente ainda exige verificação. A CLI de memória continua disponível para consultar e gravar diretamente. As ações comuns dos clientes, como persistir histórico, aprovações e confiança, são geridas por eles.
+If an event is missing, the integration for that client version still needs checking. The memory CLI stays available to read and write directly. The clients' usual actions, such as persisting history, approvals and trust, are managed by them.
 
-[Hooks no Codex](https://learn.chatgpt.com/docs/hooks) ·
-[Configuração por sessão no Claude Code](https://code.claude.com/docs/en/settings) ·
-[Hooks no Claude Code](https://code.claude.com/docs/en/hooks) ·
-[Hooks no Antigravity](https://antigravity.google/docs/hooks)
+[Hooks in Codex](https://learn.chatgpt.com/docs/hooks) ·
+[Per-session configuration in Claude Code](https://code.claude.com/docs/en/settings) ·
+[Hooks in Claude Code](https://code.claude.com/docs/en/hooks) ·
+[Hooks in Antigravity](https://antigravity.google/docs/hooks)

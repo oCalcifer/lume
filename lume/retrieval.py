@@ -1,7 +1,7 @@
-"""Busca com ordenação por relevância (SQLite FTS5 em memória, sem dependências externas).
+"""Relevance-ranked search (in-memory SQLite FTS5, no external dependencies).
 
-O índice é montado a cada consulta a partir dos arquivos de memory/topics, então nunca fica
-desatualizado. Acentos e maiúsculas são ignorados. Títulos e aliases pesam mais que o texto.
+The index is built on every query from the files in memory/topics, so it is never out of date.
+Accents and case are ignored. Titles and aliases weigh more than the body.
 """
 
 import re
@@ -11,7 +11,7 @@ import unicodedata
 from .records import repository, view_topic
 
 WORD = re.compile(r"[0-9a-zà-öø-ÿ]+", re.IGNORECASE)
-# Palavras frequentes que não ajudam a achar um assunto (português e inglês).
+# Frequent words that do not help find a topic (Portuguese and English).
 STOPWORDS = set("""
 a o e as os um uma uns umas de da do das dos em no na nos nas por pelo pela pelos pelas para pra pro
 com sem sob sobre entre ate que qual quais quem onde quando como porque porquê pois se ser sao era foi
@@ -20,34 +20,38 @@ aquele aquela aquilo ele ela eles elas eu voce voces nos meu minha seu sua nosso
 menos muito muita muitos muitas pouco tambem ja ainda so agora entao aqui ali la sim nao nem mas ou
 fazer faz fez feito ver vê olha tipo coisa coisas beleza bom boa ok tá ta né ne ai aí the and for with
 this that what how why when where which are was were have has had you your our their from into about
+the its they them their theirs she her hers his him she yes not but then than there here does did done
+can could would should will shall may might must just also only very more most less some any all each
+other such own same too again out over under after before between through during without within okay
+please thanks thank let make get got use using want need like see look thing things also been being
 """.split())
-WEIGHTS = (5.0, 3.0, 1.0)  # título, aliases, texto
-SOUND_WEIGHT = 1.5         # coincidência só pelo som (erro de transcrição de voz)
-RRF = 60                   # constante da combinação por posição (Reciprocal Rank Fusion)
-# Limites de similaridade vêm do perfil do modelo instalado (semantic.thresholds()):
-# alone: entrar na busca sem palavra em comum; strong: injetar só pelo sentido;
-# support: mínimo para injetar um resultado que veio por palavras.
+WEIGHTS = (5.0, 3.0, 1.0)  # title, aliases, body
+SOUND_WEIGHT = 1.5         # match by sound only (voice transcription error)
+RRF = 60                   # rank fusion constant (Reciprocal Rank Fusion)
+# Similarity thresholds come from the installed model profile (semantic.thresholds()):
+# alone: enter the search with no word in common; strong: inject by meaning alone;
+# support: minimum to inject a result that came from words.
 
 
 def fold(text):
-    """Minúsculas e sem acentos, para comparar palavras."""
+    """Lowercase and without accents, to compare words."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
-SOUND_RULES = (  # ordem importa; aplicadas a palavras já sem acento e em minúsculas
+SOUND_RULES = (  # order matters; applied to words already lowercased and without accents
     (r"ph", "f"), (r"th", "t"), (r"ch", "x"), (r"sh", "x"), (r"lh", "l"), (r"nh", "n"),
     (r"qu", "k"), (r"gu(?=[ei])", "g"), (r"c(?=[ei])", "s"), (r"c", "k"), (r"ss", "s"), (r"sc(?=[ei])", "s"),
     (r"z", "s"), (r"w", "v"), (r"y", "i"), (r"h", ""),
-    (r"ei", "e"), (r"ou", "o"),     # ditongos que a fala reduz: traseira ~ trasera
-    (r"[mn](?=[^aeiou]|$)", ""),    # nasal antes de consoante ou no fim: fans ~ fãs, fonte ~ fote
+    (r"ei", "e"), (r"ou", "o"),     # diphthongs that speech reduces: traseira ~ trasera
+    (r"[mn](?=[^aeiou]|$)", ""),    # nasal before a consonant or at the end: fans ~ fãs, fonte ~ fote
     (r"(.)\1+", r"\1"),             # letras repetidas
-    (r"(?<=..)(?:[aeo]s?|s)$", ""),  # uma terminação de gênero ou plural: relatórios ~ relatório
+    (r"(?<=..)(?:[aeo]s?|s)$", ""),  # one gender or plural ending: reports ~ report, relatórios ~ relatório
 )
 
 
 def sound(word):
-    """Chave de som aproximada (português e inglês), para tolerar erros de transcrição de voz."""
+    """Approximate sound key (Portuguese and English), to tolerate voice transcription errors."""
     key = word
     for pattern, replacement in SOUND_RULES:
         key = re.sub(pattern, replacement, key)
@@ -55,13 +59,13 @@ def sound(word):
 
 
 def stem(word):
-    """Começo da palavra usado na busca, para casar plural e gênero (relatórios ~ relatório)."""
-    # Corta até 3 letras do fim de palavras longas: organizações ~ organização, relatórios ~ relatório.
+    """Word prefix used in the search, to match plural and gender (relatórios ~ relatório)."""
+    # Cuts up to 3 letters from the end of long words: organizations ~ organization, relatórios ~ relatório.
     return word[:max(5, len(word) - 3)] if len(word) >= 7 else word
 
 
 def terms(text, limit=24):
-    """Palavras significativas do texto, na ordem, sem repetição."""
+    """Meaningful words of the text, in order, without repetition."""
     seen = []
     for word in WORD.findall(fold(text)):
         if len(word) >= 3 and word not in STOPWORDS and word not in seen:
@@ -70,11 +74,11 @@ def terms(text, limit=24):
 
 
 def rank(storage, query, limit=10, min_terms=1, include_closed=False, semantic=True):
-    """Assuntos ordenados por relevância para a consulta: palavra e, se disponível, sentido.
+    """Topics ranked by relevance to the query: words and, when available, meaning.
 
-    `min_terms` exige que um resultado só por palavra contenha pelo menos esse número de palavras
-    da consulta. Com a busca por sentido instalada, as duas listas são combinadas por posição (RRF),
-    e um assunto parecido no sentido entra mesmo sem palavra em comum (similaridade >= limite alone do perfil).
+    `min_terms` requires a word-only result to contain at least that many query words. With meaning
+    search installed, both lists are merged by rank (RRF), and a topic close in meaning enters even
+    with no word in common (similarity >= the profile's alone threshold).
     """
     wanted = terms(query)
     if not wanted:
@@ -144,10 +148,10 @@ def rank(storage, query, limit=10, min_terms=1, include_closed=False, semantic=T
 
 
 def relevant_context(storage, prompt, exclude=(), limit=3, excerpt=260):
-    """Trechos dos assuntos mais relevantes para o pedido, para injetar no contexto do turno.
+    """Excerpts of the topics most relevant to the request, to inject into the turn context.
 
-    Critério para entrar: sem busca por sentido, coincidir em 2 palavras (3 em pedidos longos);
-    com ela, ou ser bem parecido no sentido, ou coincidir nas palavras sem ser distante no sentido.
+    Entry criterion: without meaning search, match 2 words (3 in long requests); with it, either be
+    very close in meaning, or match the words without being distant in meaning.
     """
     words = terms(prompt)
     if len(words) < 2:
@@ -175,6 +179,6 @@ def relevant_context(storage, prompt, exclude=(), limit=3, excerpt=260):
     for row in rows:
         body = " ".join(row["body"].split())
         text = body if len(body) <= excerpt else body[:excerpt].rsplit(" ", 1)[0] + " [...]"
-        flag = "" if row["state"] == "current" else f" [{row['state']}: confira a evidência]"
+        flag = "" if row["state"] == "current" else f" [{row['state']}: check the evidence]"
         lines.append(f"- {row['id']} ({row['title']}){flag}: {text}")
     return lines

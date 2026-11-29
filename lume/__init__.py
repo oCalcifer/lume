@@ -1,1 +1,1 @@
-"""Memória local de projeto."""
+"""Local project memory."""

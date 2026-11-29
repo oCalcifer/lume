@@ -13,7 +13,7 @@ def status(storage):
     marker = storage.read_json(MARKER)
     if marker is not None:
         if not isinstance(marker, dict) or marker.get("state") not in {"in_progress", "complete"}:
-            raise LumeError("Estado da análise inicial inválido em memory/bootstrap.json.")
+            raise LumeError("Invalid initial analysis state in memory/bootstrap.json.")
         return marker["state"]
     if any(any(storage.path(section).rglob("*.md")) for section in ("topics", "tasks")):
         return "existing"
@@ -24,7 +24,7 @@ def transition(storage, action):
     with storage.lock():
         state = status(storage)
         if state == "migration_pending":
-            raise LumeError("Conclua a migração da memória legada antes da análise inicial. Consulte migration status.")
+            raise LumeError("Finish the legacy memory migration before the initial analysis. See migration status.")
         if action == "begin":
             if state == "available":
                 state = "in_progress"
@@ -33,11 +33,11 @@ def transition(storage, action):
         if state == "complete":
             return state
         if state != "in_progress":
-            raise LumeError("Inicie a análise com bootstrap begin antes de concluí-la.")
+            raise LumeError("Start the analysis with bootstrap begin before finishing it.")
         topics = repository(storage, "topics")
         overview = topics.get(OVERVIEW)
         if not overview or overview["state"] != "current" or not overview["evidence"]:
-            raise LumeError(f"Registre {OVERVIEW} com as fontes da análise inicial.")
+            raise LumeError(f"Record {OVERVIEW} with the sources of the initial analysis.")
         validate_references(topics, repository(storage, "tasks"))
         storage.write(MARKER, json_text({"state": "complete"}))
         return "complete"

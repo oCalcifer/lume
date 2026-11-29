@@ -1,11 +1,11 @@
-"""Busca por sentido (embeddings), opcional e compartilhada pela máquina.
+"""Meaning search (embeddings), optional and shared by the machine.
 
-O pacote e o modelo ficam uma única vez em LUME_HOME (padrão ~/.lume), num ambiente Python
-separado; nenhum projeto carrega essa dependência. O servidor (embed_server.py) mantém o modelo na
-memória e é usado por todos os projetos. Este módulo usa só a biblioteca padrão: fala com o
-servidor por HTTP local, inicia-o quando necessário e guarda os vetores de cada projeto num cache
-em memory/runtime/, indexado pela revisão de cada registro. Sem a instalação, ou enquanto o servidor
-carrega, tudo segue pela busca por palavra.
+The package and the model live once in LUME_HOME (default ~/.lume), in a separate Python
+environment; no project carries this dependency. The server (embed_server.py) keeps the model in
+memory and is used by all projects. This module uses only the standard library: it talks to the
+server over local HTTP, starts it when needed and keeps each project's vectors in a cache in
+memory/runtime/, indexed by each record's revision. Without the installation, or while the server
+loads, everything goes through word search.
 """
 
 from datetime import datetime, timezone
@@ -23,23 +23,23 @@ from .embed_server import MODEL_NAME
 from .storage import LumeError, json_text
 
 PACKAGE = "fastembed"
-# Modelo da busca por sentido: EmbeddingGemma 1 (Google, Termos de Uso do Gemma), precisão completa.
-# Em 50 perguntas sobre memórias em português: registro certo no top 3 em 45, 16 ms por pergunta e
-# 0,93 GB de RAM no processador.
+# Meaning search model: EmbeddingGemma 1 (Google, Gemma Terms of Use), full precision.
+# On 50 questions about memories in Portuguese: right record in the top 3 for 45, 16 ms per question
+# and 0.93 GB of RAM on the CPU.
 MODEL = {
     "name": "embeddinggemma",
     "query_prefix": "task: search result | query: ",
     "document_prefix": "title: none | text: ",
-    "size": "uns 1,4 GB no total (pacote e modelo)",
-    "description": "EmbeddingGemma do Google, multilíngue; uns 16 ms por pergunta",
-    # Escala do EmbeddingGemma nas memórias de teste: relevantes 0,34–0,46; sem relação abaixo de 0,15.
+    "size": "about 1.4 GB in total (package and model)",
+    "description": "Google EmbeddingGemma, multilingual; about 16 ms per question",
+    # EmbeddingGemma scale on the test memories: relevant 0.34–0.46; unrelated below 0.15.
     "thresholds": {"alone": 0.40, "strong": 0.42, "support": 0.30},
 }
 CACHE = "runtime/embeddings.json"
 SERVER_SCRIPT = Path(__file__).with_name("embed_server.py")
-STARTING_GRACE = 180       # segundos em que um início pendente bloqueia outro
-BATCH = 4                  # lotes pequenos: as perguntas passam entre um lote e outro de indexação
-CHOICE = "choice.json"     # decisão da máquina: none ou embeddinggemma (não pergunta de novo)
+STARTING_GRACE = 180       # seconds during which a pending start blocks another
+BATCH = 4                  # small batches: queries get through between indexing batches
+CHOICE = "choice.json"     # machine decision: none or embeddinggemma (never asks again)
 
 
 def choice():
@@ -90,7 +90,7 @@ def run(command, **options):
     process = subprocess.run(command, capture_output=True, text=True, encoding="utf-8", errors="replace",
                              **options)
     if process.returncode != 0:
-        raise LumeError(f"Falha em {' '.join(map(str, command[:4]))}: {process.stderr.strip()[-800:]}")
+        raise LumeError(f"Failure in {' '.join(map(str, command[:4]))}: {process.stderr.strip()[-800:]}")
     return process.stdout
 
 
@@ -102,15 +102,15 @@ def folder_size(path):
 
 
 def install():
-    """Cria o ambiente separado, instala o pacote e baixa o modelo, uma vez por máquina.
+    """Creates the separate environment, installs the package and downloads the model, once per machine.
 
-    Se havia outro modelo (de uma versão anterior do Lume), ele é trocado e apagado do disco.
+    If there was another model (from an earlier Lume version), it is replaced and deleted from disk.
     """
     current = info()
     if current and Path(current.get("python", "")).is_file():
         if (current.get("query_prefix") != MODEL["query_prefix"]
                 or current.get("document_prefix", "") != MODEL["document_prefix"]):
-            stop()  # os prefixos mudaram: o servidor recarrega com eles
+            stop()  # the prefixes changed: the server reloads with them
             current.update(query_prefix=MODEL["query_prefix"], document_prefix=MODEL["document_prefix"])
             (home() / "installed.json").write_text(json_text(current), encoding="utf-8")
         remember_choice(MODEL["name"])
@@ -124,9 +124,9 @@ def install():
     run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "--quiet", "--upgrade", PACKAGE])
     env = {**os.environ, "LUME_HOME": str(root)}
     probe = json.loads(run([str(python), str(SERVER_SCRIPT), "--download"], env=env).strip().splitlines()[-1])
-    # Troca de modelo: só depois de o novo estar baixado, os outros saem do disco.
+    # Model switch: only after the new one is downloaded do the others leave the disk.
     keep = probe.get("folder")
-    if keep and (root / "models" / keep).is_dir():  # sem saber qual é a pasta nova, não apaga nada
+    if keep and (root / "models" / keep).is_dir():  # without knowing the new folder, delete nothing
         for folder in (root / "models").glob("models--*"):
             if folder.name != keep:
                 shutil.rmtree(folder)
@@ -141,7 +141,7 @@ def install():
 
 
 def uninstall():
-    """Remove pacote e modelo da máquina e lembra que a busca por sentido não é desejada."""
+    """Removes the package and model from the machine and remembers that meaning search is not wanted."""
     stop()
     root = home()
     for name in ("venv", "models", "installed.json", "server.json", "server.starting"):
@@ -181,7 +181,7 @@ def alive(timeout=0.3, *, any_model=False):
 
 
 def start():
-    """Inicia o servidor em segundo plano, se instalado e ainda não iniciado. Não espera carregar."""
+    """Starts the server in the background, if installed and not started yet. Does not wait for it to load."""
     if not installed() or alive():
         return False
     try:
@@ -189,7 +189,7 @@ def start():
         if marker.exists() and time.time() - marker.stat().st_mtime < STARTING_GRACE:
             return False
         marker.write_text(str(time.time()), encoding="utf-8")
-        # O servidor roda na pasta compartilhada (não prende nenhum projeto aberto) e sem janela.
+        # The server runs in the shared folder (holding no open project) and without a window.
         subprocess.Popen([hidden_python(info()["python"]), str(SERVER_SCRIPT), "--serve"], cwd=home(),
                          **background_flags(),
                          env={**os.environ, "LUME_HOME": str(home())}, stdin=subprocess.DEVNULL,
@@ -200,7 +200,7 @@ def start():
 
 
 def hidden_python(python):
-    """No Windows, o pythonw.exe ao lado roda sem abrir janela de console."""
+    """On Windows, the pythonw.exe next to it runs without opening a console window."""
     if os.name == "nt":
         windowless = Path(python).with_name("pythonw.exe")
         if windowless.is_file():
@@ -209,7 +209,7 @@ def hidden_python(python):
 
 
 def background_flags():
-    """Processo destacado e invisível: no Windows, sem console; nos demais, nova sessão."""
+    """Detached, invisible process: on Windows, no console; elsewhere, a new session."""
     if os.name == "nt":
         return {"creationflags": subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP}
     return {"start_new_session": True}
@@ -225,7 +225,7 @@ def stop():
         limit = time.monotonic() + 5.0
         while (home() / "server.json").exists() and time.monotonic() < limit:
             time.sleep(0.1)
-        time.sleep(0.3)  # o processo termina logo depois de apagar o server.json
+        time.sleep(0.3)  # the process ends right after deleting server.json
     return {"stopped": bool(state)}
 
 
@@ -242,9 +242,9 @@ def wait_ready(seconds=60.0):
 
 
 def embed(texts, timeout=2.0, kind="passage"):
-    """Vetores normalizados, ou None se o servidor não está pronto (e o inicia para a próxima vez).
+    """Normalized vectors, or None if the server is not ready (and starts it for next time).
 
-    `kind="query"` marca uma pergunta: o servidor acrescenta o prefixo que o modelo espera.
+    `kind="query"` marks a question: the server adds the prefix the model expects.
     """
     state = alive()
     if state is None:
@@ -261,7 +261,7 @@ def topic_text(item):
 
 
 def refresh_cache(storage, topics, limit=64, timeout=2.0):
-    """Calcula os vetores que faltam ou mudaram. Devolve o cache, ou None sem servidor."""
+    """Computes missing or changed vectors. Returns the cache, or None without a server."""
     data = info()
     if not data:
         return None
@@ -299,7 +299,7 @@ def stale_count(storage, topics):
 
 
 def reindex_in_background(storage):
-    """Atualiza os vetores dos registros novos ou alterados num processo invisível, sem atrasar o pedido."""
+    """Updates the vectors of new or changed records in an invisible process, without delaying the request."""
     marker = storage.path("runtime", "reindex.running")
     if marker.exists() and time.time() - marker.stat().st_mtime < 900:
         return False
@@ -313,10 +313,10 @@ def reindex_in_background(storage):
 
 
 def similarities(storage, topics, query, timeout=2.0):
-    """{endereço: cosseno} dos assuntos vigentes com vetor atualizado, ou None sem servidor.
+    """{address: cosine} of current topics with an up-to-date vector, or None without a server.
 
-    Nunca calcula vetores de registros aqui: os que faltam são atualizados em segundo plano e, até
-    lá, só aparecem pela busca por palavra.
+    Never computes record vectors here: missing ones are updated in the background and, until then,
+    only show up through word search.
     """
     query_vector = embed([query[:2000]], timeout=timeout, kind="query")
     if query_vector is None:

@@ -18,7 +18,7 @@ def digest(path):
 
 
 def prefix_digest(path, size):
-    """SHA-256 dos primeiros `size` bytes, ou None se o arquivo ficou menor."""
+    """SHA-256 of the first `size` bytes, or None if the file got smaller."""
     hasher = hashlib.sha256()
     remaining = size
     with path.open("rb") as stream:
@@ -60,13 +60,13 @@ class Storage:
     def __init__(self, project):
         self.project = Path(project).resolve(strict=True)
         if not self.project.is_dir():
-            raise LumeError("O projeto deve ser uma pasta.")
+            raise LumeError("The project must be a folder.")
         self.root = self.project / "memory"
 
     def path(self, *parts):
         target = self.root.joinpath(*parts)
         if not target.is_relative_to(self.root) or ".." in target.parts:
-            raise LumeError("Caminho fora de memory/.")
+            raise LumeError("Path outside memory/.")
         cursor = self.project
         for part in target.relative_to(self.project).parts:
             cursor = cursor / part
@@ -76,21 +76,21 @@ class Storage:
                 continue
             reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
             if stat.S_ISLNK(info.st_mode) or reparse:
-                raise LumeError(f"Link ou junção em memory/: {cursor}")
+                raise LumeError(f"Link or junction in memory/: {cursor}")
             if cursor != target and not stat.S_ISDIR(info.st_mode):
-                raise LumeError(f"O caminho deve ser uma pasta: {cursor}")
+                raise LumeError(f"The path must be a folder: {cursor}")
             if not (stat.S_ISDIR(info.st_mode) or stat.S_ISREG(info.st_mode)):
-                raise LumeError(f"Tipo de arquivo não suportado: {cursor}")
+                raise LumeError(f"Unsupported file type: {cursor}")
             if stat.S_ISREG(info.st_mode) and info.st_nlink > 1:
-                raise LumeError(f"Arquivo com múltiplos links: {cursor}")
+                raise LumeError(f"File with multiple links: {cursor}")
         return target
 
     def require_initialized(self):
         if not self.path("config.json").is_file():
-            raise LumeError("Memória ainda não inicializada. Consulte Lume/INSTALL.md.")
+            raise LumeError("Memory not initialized yet. See Lume/INSTALL.md.")
         settings = self.read_json("config.json")
         if not isinstance(settings, dict) or settings.get("schema") != 1:
-            raise LumeError("Versão de memory/config.json incompatível.")
+            raise LumeError("Incompatible memory/config.json version.")
 
     def write(self, relative, content):
         target = self.path(relative)
@@ -130,7 +130,7 @@ class Storage:
         path = self.evidence_path(relative)
         target = (self.project / path).resolve()
         if not target.is_relative_to(self.project):
-            raise LumeError(f"Evidência fora do projeto: {relative}")
+            raise LumeError(f"Evidence outside the project: {relative}")
         self.evidence_path(target.relative_to(self.project).as_posix())
         return target
 
@@ -138,7 +138,7 @@ class Storage:
     def evidence_path(relative):
         path = Path(relative)
         if path.is_absolute() or path.anchor or ".." in path.parts or ":" in relative:
-            raise LumeError(f"Evidência deve ser um arquivo relativo ao projeto: {relative}")
+            raise LumeError(f"Evidence must be a file relative to the project: {relative}")
         if not path.parts or path.parts[0].casefold() in {"memory", "lume", ".git"}:
-            raise LumeError(f"Evidência deve vir do projeto: {relative}")
+            raise LumeError(f"Evidence must come from the project: {relative}")
         return path

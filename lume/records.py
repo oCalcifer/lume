@@ -19,21 +19,21 @@ def key(value):
     if not isinstance(value, str) or len(value) > 180 or not all(
         KEY.fullmatch(part) and not RESERVED.fullmatch(part) for part in value.split("/")
     ):
-        raise LumeError(f"Endereço inválido: {value!r}")
+        raise LumeError(f"Invalid address: {value!r}")
     return value
 
 
 def string(data, field, maximum, default=None):
     value = data.get(field, default)
     if not isinstance(value, str) or not value.strip() or len(value) > maximum:
-        raise LumeError(f"Campo {field} deve conter texto de até {maximum} caracteres.")
+        raise LumeError(f"Field {field} must contain text of up to {maximum} characters.")
     return value.strip()
 
 
 def items(data, field, maximum):
     value = data.get(field, [])
     if not isinstance(value, list) or len(value) > maximum:
-        raise LumeError(f"Campo {field} deve ser uma lista de até {maximum} itens.")
+        raise LumeError(f"Field {field} must be a list of up to {maximum} items.")
     return value
 
 
@@ -48,7 +48,7 @@ def parse_record(path):
         if not isinstance(metadata, dict) or lines[end + 1] != "":
             raise ValueError
     except (ValueError, IndexError) as exc:
-        raise LumeError(f"Registro Markdown inválido: {path}") from exc
+        raise LumeError(f"Invalid Markdown record: {path}") from exc
     metadata["body"] = "\n".join(lines[end + 2:]).strip()
     metadata["revision"] = hashlib.sha256(raw).hexdigest()
     return metadata
@@ -67,7 +67,7 @@ def repository(storage, section):
 def read_record(storage, section, path, expected):
     record = parse_record(path)
     if key(record.get("id")) != expected:
-        raise LumeError(f"Endereço divergente do caminho: {path}")
+        raise LumeError(f"Address does not match the path: {path}")
     return {**normalize(storage, section, record, refresh=False), "revision": record["revision"]}
 
 
@@ -81,7 +81,7 @@ def aliases(topics):
     for address, topic in topics.items():
         for alias in topic.get("aliases", []):
             if alias in names and names[alias] != address:
-                raise LumeError(f"Endereço ou alias em conflito: {alias}")
+                raise LumeError(f"Conflicting address or alias: {alias}")
             names[alias] = address
     return names
 
@@ -92,7 +92,7 @@ def validate_references(topics, tasks):
     broken += [(address, topic["superseded_by"]) for address, topic in topics.items()
                if topic.get("superseded_by") and topic["superseded_by"] not in names]
     if broken:
-        raise LumeError("Referências inválidas: " + ", ".join(f"{task} → {name}" for task, name in broken))
+        raise LumeError("Invalid references: " + ", ".join(f"{task} → {name}" for task, name in broken))
 
 
 def normalize(storage, section, record, refresh):
@@ -104,9 +104,9 @@ def normalize(storage, section, record, refresh):
     if section == "tasks":
         state = string(record, "state", 30)
         if state not in TASK_STATES:
-            raise LumeError("Estado de tarefa inválido.")
+            raise LumeError("Invalid task state.")
         result["state"] = state
-        result["milestone"] = string(record, "milestone", 2000, "Nenhum marco verificado.")
+        result["milestone"] = string(record, "milestone", 2000, "No verified milestone.")
         if state != "done" or "next" in record:
             result["next"] = string(record, "next", 1200)
         result["topics"] = list(dict.fromkeys(key(entry) for entry in items(record, "topics", 30)))
@@ -117,39 +117,39 @@ def normalize(storage, section, record, refresh):
     kind = string(record, "kind", 30)
     state = string(record, "state", 30, "current")
     if kind not in KINDS or state not in STATES:
-        raise LumeError("Tipo ou estado de assunto inválido.")
+        raise LumeError("Invalid topic kind or state.")
     result.update(kind=kind, state=state)
     result["aliases"] = list(dict.fromkeys(key(entry) for entry in items(record, "aliases", 20)))
     result["evidence"] = []
     for item in items(record, "evidence", 20):
         if not isinstance(item, dict):
-            raise LumeError("Cada evidência deve ser um objeto.")
+            raise LumeError("Each evidence item must be an object.")
         source = {"source": string(item, "source", 1000)}
         if "file" in item:
             source["file"] = string(item, "file", 1000)
             storage.evidence_path(source["file"])
             append_only = item.get("append_only", False)
             if not isinstance(append_only, bool):
-                raise LumeError("O campo append_only deve ser verdadeiro ou falso.")
+                raise LumeError("The append_only field must be true or false.")
             fingerprint = item.get("sha256")
             size = item.get("size")
             if refresh and fingerprint is None:
                 path = storage.evidence(source["file"])
                 if not path.is_file():
-                    raise LumeError(f"Arquivo de evidência indisponível: {source['file']}")
+                    raise LumeError(f"Evidence file unavailable: {source['file']}")
                 fingerprint = digest(path)
                 size = path.stat().st_size
             if not isinstance(fingerprint, str) or not re.fullmatch(r"[0-9a-f]{64}", fingerprint):
-                raise LumeError("Uma evidência de arquivo exige um SHA-256 válido.")
+                raise LumeError("File evidence requires a valid SHA-256.")
             source["sha256"] = fingerprint
             if append_only:
-                # Arquivo que só cresce (registro de versões, log): vale o trecho já existente.
+                # File that only grows (changelog, log): the existing part is what counts.
                 if type(size) is not int or size < 0:
-                    raise LumeError("Uma evidência append_only exige o tamanho registrado em bytes.")
+                    raise LumeError("append_only evidence requires the recorded size in bytes.")
                 source.update(append_only=True, size=size)
         result["evidence"].append(source)
     if state == "conflict" and len(result["evidence"]) < 2:
-        raise LumeError("Um conflito precisa de pelo menos duas evidências.")
+        raise LumeError("A conflict needs at least two evidence items.")
     for field in TIMESTAMPS:
         if record.get(field) is not None:
             result[field] = timestamp(record[field], field)
@@ -159,14 +159,14 @@ def normalize(storage, section, record, refresh):
 
 
 TIMESTAMPS = ("created_at", "updated_at", "ended_at")
-HISTORY_KEEP = 30  # versões anteriores guardadas por assunto
+HISTORY_KEEP = 30  # previous versions kept per topic
 
 
 def timestamp(value, field):
     try:
         parsed = datetime.fromisoformat(value)
     except (TypeError, ValueError) as exc:
-        raise LumeError(f"Campo {field} deve ser uma data ISO 8601.") from exc
+        raise LumeError(f"Field {field} must be an ISO 8601 date.") from exc
     if parsed.tzinfo is None:
         parsed = parsed.replace(tzinfo=timezone.utc)
     return parsed.astimezone(timezone.utc).isoformat(timespec="microseconds")
@@ -177,7 +177,7 @@ def now():
 
 
 def stamp_topic(record, prior, names, address):
-    """Datas e substituição: o Lume define as datas; quem substituiu vem do registro."""
+    """Dates and replacement: Lume sets the dates; the replacing record comes from the record itself."""
     moment = now()
     record["created_at"] = (prior or {}).get("created_at") or moment
     closed = record["state"] in {"superseded", "resolved"}
@@ -192,16 +192,16 @@ def stamp_topic(record, prior, names, address):
     successor = record.get("superseded_by")
     if successor is not None:
         if record["state"] != "superseded":
-            raise LumeError("superseded_by só vale para assuntos no estado superseded.")
+            raise LumeError("superseded_by only applies to topics in the superseded state.")
         successor = names.get(successor, successor)
         if successor == address or successor not in names:
-            raise LumeError(f"Assunto substituto inexistente: {successor}")
+            raise LumeError(f"Replacement topic does not exist: {successor}")
         record["superseded_by"] = successor
     return unchanged
 
 
 def log_version(storage, address, prior):
-    """Guarda a versão substituída em memory/history/<endereço>.jsonl (só cresce, com limite)."""
+    """Stores the replaced version in memory/history/<address>.jsonl (append-only, bounded)."""
     relative = f"history/{address}.jsonl"
     path = storage.path(relative)
     lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
@@ -224,7 +224,7 @@ def save(storage, section, data, distinct=False):
         if (prior is None and data.get("revision") is not None) or (
             prior is not None and data.get("revision") != prior["revision"]
         ):
-            raise LumeError(f"Revisão divergente de {address}. Consulte o registro antes de atualizar.")
+            raise LumeError(f"Revision mismatch for {address}. Read the record before updating.")
         record = normalize(storage, section, {**data, "id": address}, refresh=True)
         unchanged = True
         if section == "topics":
@@ -239,8 +239,8 @@ def save(storage, section, data, distinct=False):
                         and difflib.SequenceMatcher(None, name, address).ratio() >= 0.86)
                 ]
                 if candidates:
-                    raise LumeError("Possível duplicata: " + ", ".join(candidates)
-                                    + ". Reutilize o endereço ou use --distinct para um aspecto diferente.")
+                    raise LumeError("Possible duplicate: " + ", ".join(candidates)
+                                    + ". Reuse the address or use --distinct for a different aspect.")
         else:
             missing = [entry for entry in record["topics"] if entry not in names]
             if missing:

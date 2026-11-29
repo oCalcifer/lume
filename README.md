@@ -1,34 +1,38 @@
 # Lume
 
-Memória local para continuar o trabalho após a compactação da conversa, em uma nova sessão ou ao trocar entre Claude Code, ChatGPT (Codex) e Gemini no Antigravity. Requer Python 3.11 ou posterior. Usa apenas a biblioteca padrão na pasta do projeto e os agentes já disponíveis no ambiente.
+**English** | [Português (Brasil)](README.pt-BR.md)
 
-## Como instalar em um projeto
+Local memory that lets you pick the work back up after the conversation is compacted, in a new session, or when switching between Claude Code, ChatGPT (Codex) and Gemini in Antigravity. Requires Python 3.11 or later. It uses only the standard library inside the project folder and the agents already available in your environment.
 
-O jeito mais simples é pedir direto ao seu agente. Abra o projeto no Claude Code, no Codex ou no Antigravity e envie:
+## How to install it in a project
 
-```text
-Baixe https://github.com/oCalcifer/lume na pasta Lume/ da raiz deste projeto, leia Lume/INSTALL.md e implemente o Lume neste projeto.
-```
-
-Se você já tiver copiado ou clonado a pasta `Lume/` na raiz do projeto, basta pedir:
+The simplest way is to ask your agent directly. Open the project in Claude Code, Codex or Antigravity and send:
 
 ```text
-Leia Lume/INSTALL.md e implemente o Lume neste projeto.
+Download https://github.com/oCalcifer/lume into the Lume/ folder at the root of this project, read Lume/INSTALL.md and set up Lume in this project.
 ```
 
-Durante a instalação, o agente pergunta para quais modelos/clientes você quer ativar o suporte (**Claude Code**, **ChatGPT / Codex**, **Gemini no Antigravity**, ou mais de um deles) e, uma única vez por computador, se deseja ativar a busca por sentido local. Depois disso, você conversa normalmente com o seu agente: o Lume passa a lembrar e atualizar o contexto nos bastidores.
+If you have already copied or cloned the `Lume/` folder into the project root, just ask:
 
-Se preferir baixar pelo terminal antes de chamar o agente, execute na raiz do projeto:
+```text
+Read Lume/INSTALL.md and set up Lume in this project.
+```
+
+Write the request in the language you want to use: the agent will always talk to you and write the memory in the language of the installation request (you can ask it to switch later).
+
+During installation, the agent asks which models/clients you want to enable support for (**Claude Code**, **ChatGPT / Codex**, **Gemini in Antigravity**, or more than one) and, only once per computer, whether you want to turn on local meaning-based search. After that, you just talk to your agent as usual: Lume remembers and updates the context behind the scenes.
+
+If you prefer to download it from the terminal before calling the agent, run this at the project root:
 
 ```powershell
 git clone https://github.com/oCalcifer/lume.git Lume
 python -B Lume/lume.py install
 ```
 
-- [Guia completo de instalação e ativação](INSTALL.md)
-- [Protocolo de uso para os agentes](PROTOCOL.md)
+- [Full installation and activation guide](INSTALL.md)
+- [Usage protocol for the agents](PROTOCOL.md)
 
-Para rodar a suíte de testes locais (usa pastas temporárias):
+To run the local test suite (it uses temporary folders):
 
 ```powershell
 python -B -m unittest discover -s Lume/tests -v
@@ -36,70 +40,70 @@ python -B -m unittest discover -s Lume/tests -v
 
 ---
 
-## Como o Lume funciona por dentro (guia detalhado)
+## How Lume works inside (detailed guide)
 
-> **Nota:** Se você só quer usar o Lume no dia a dia, a parte inicial acima já é suficiente. A seção abaixo é para quem deseja entender em detalhes como o projeto foi pensado e como cada peça funciona nos bastidores.
+> **Note:** If you only want to use Lume day to day, the section above is enough. The section below is for those who want to understand in detail how the project was designed and how each piece works behind the scenes.
 
-### 1. O problema que o Lume resolve
+### 1. The problem Lume solves
 
-Trabalhar em projetos longos com agentes de IA costuma esbarrar em três limites:
+Working on long projects with AI agents usually runs into three limits:
 
-1. **Compactação de contexto:** quando a conversa fica grande, o cliente resume o histórico automaticamente e detalhes importantes (decisões tomadas, restrições do usuário, testes que já falharam, caminhos de arquivos) acabam se perdendo.
-2. **Troca de sessão ou de ferramenta:** abrir uma nova conversa ou alternar entre Claude Code, Codex e Antigravity normalmente obriga a reexplicar em que pé o trabalho parou.
-3. **Arquivos únicos de memória que envelhecem mal:** anotar tudo num único `MEMORY.md` faz o texto crescer sem controle, misturar assuntos encerrados com regras atuais e continuar afirmando coisas sobre arquivos que já mudaram.
+1. **Context compaction:** when the conversation gets large, the client summarizes the history automatically, and important details (decisions made, user constraints, tests that already failed, file paths) get lost.
+2. **Switching sessions or tools:** opening a new conversation or switching between Claude Code, Codex and Antigravity usually means explaining all over again where the work stopped.
+3. **Single memory files that age badly:** writing everything into one `MEMORY.md` makes the text grow out of control, mixes closed subjects with current rules, and keeps asserting things about files that have since changed.
 
-O Lume resolve isso criando uma memória estruturada, verificável por hash de arquivos e acionada automaticamente por **hooks**, sem exigir que o usuário fique pedindo para o agente "salvar" ou "ler" anotações.
+Lume solves this with a structured memory, verifiable through file hashes and triggered automatically by **hooks**, without the user having to keep asking the agent to "save" or "read" notes.
 
-### 2. Uso invisível guiado por hooks
+### 2. Invisible use driven by hooks
 
-Depois de instalado, o Lume fica invisível na conversa: o agente responde apenas ao seu pedido, enquanto os hooks cuidam do ciclo de memória nos momentos certos:
+Once installed, Lume stays invisible in the conversation: the agent answers only your request, while the hooks take care of the memory cycle at the right moments:
 
-1. **Abertura da sessão (`SessionStart`):** o Lume entrega ao agente um panorama enxuto contendo a tarefa ativa, o último marco concluído, o próximo passo combinado e o resumo dos assuntos ligados àquela tarefa.
-2. **A cada pedido do usuário (`UserPromptSubmit` / `PreInvocation`):** o Lume registra o pedido numa fila temporária de revisão e busca automaticamente na memória até **três assuntos relevantes** para o tema daquela mensagem, injetando-os como contexto histórico do turno.
-3. **Após comandos de terminal (`PostToolUse`):** falhas e códigos de saída de comandos executados no projeto são anotados na fila temporária (ignorando chamadas ao próprio Lume e mascarando padrões comuns de chaves, senhas e tokens).
-4. **Antes da resposta final:** seguindo o [PROTOCOL.md](PROTOCOL.md), o agente transforma decisões, correções do usuário, descobertas verificáveis e avanços de etapa em registros permanentes na pasta `memory/`, marcando os eventos temporários como revisados.
+1. **Session start (`SessionStart`):** Lume gives the agent a compact overview with the active task, the last milestone reached, the agreed next step and a summary of the topics linked to that task.
+2. **On every user request (`UserPromptSubmit` / `PreInvocation`):** Lume records the request in a temporary review queue and automatically searches the memory for up to **three topics relevant** to that message, injecting them as historical context for the turn.
+3. **After terminal commands (`PostToolUse`):** failures and exit codes of commands run in the project are noted in the temporary queue (ignoring calls to Lume itself and masking common patterns of keys, passwords and tokens).
+4. **Before the final answer:** following [PROTOCOL.md](PROTOCOL.md), the agent turns decisions, user corrections, verifiable findings and stage progress into permanent records in the `memory/` folder, and marks the temporary events as reviewed.
 
-### 3. Como a pasta `memory/` é organizada
+### 3. How the `memory/` folder is organized
 
-Fora os arquivos de hooks dos clientes escolhidos, tudo o que o Lume grava fica dentro de `memory/` na raiz do projeto, em arquivos Markdown simples com um cabeçalho JSON legível:
+Apart from the hook files of the chosen clients, everything Lume writes stays inside `memory/` at the project root, in plain Markdown files with a readable JSON header:
 
-* **`memory/topics/` (Assuntos):** unidades de conhecimento separadas por tema (por exemplo, `banco/indice-pedidos.md` ou `projeto/preferencias.md`). Cada assunto tem um tipo claro:
-  * `decision` (decisão tomada), `constraint` (restrição ou preferência que precisa ser respeitada), `fact` (fato verificado), `observation` (resultado observado), `hypothesis` (hipótese em aberto), `estimate` (estimativa) ou `blocker` (impedimento).
-* **`memory/tasks/` (Tarefas):** representam a fase atual do trabalho. Guardam o objetivo da fase, o último marco atingido (`milestone`), o próximo passo obrigatório (`next`), tentativas que já deram errado (`attempts`, para outro agente não repetir o mesmo beco sem saída) e a lista dos assuntos relacionados.
-* **`memory/history/` (Histórico de versões):** nada é sobrescrito sem rastro. Quando o conteúdo ou o estado de um assunto muda, a versão anterior vai para um arquivo `.jsonl` com o intervalo de datas em que valeu. Ao substituir uma decisão antiga por uma nova (`--supersedes`), o Lume mantém a cadeia completa de substituição consultável pelo comando `history`.
-* **`memory/runtime/` (Execução local, fora do Git):** guarda a fila temporária de eventos (`journal.json`), a tarefa ativa, o cache local de vetores de busca (`embeddings.json`), cópias de segurança e a trava de concorrência (`.lume.lock`).
+* **`memory/topics/` (Topics):** units of knowledge split by subject (for example, `database/orders-index.md` or `project/preferences.md`). Each topic has a clear kind:
+  * `decision` (a decision made), `constraint` (a restriction or preference that must be respected), `fact` (a verified fact), `observation` (an observed result), `hypothesis` (an open hypothesis), `estimate` (an estimate) or `blocker` (an impediment).
+* **`memory/tasks/` (Tasks):** represent the current phase of the work. They hold the phase goal, the last milestone reached (`milestone`), the required next step (`next`), attempts that already failed (`attempts`, so another agent doesn't walk into the same dead end) and the list of related topics.
+* **`memory/history/` (Version history):** nothing is overwritten without a trace. When the content or state of a topic changes, the previous version goes into a `.jsonl` file with the date range in which it was valid. When a new decision replaces an old one (`--supersedes`), Lume keeps the full replacement chain, which can be queried with the `history` command.
+* **`memory/runtime/` (Local execution, outside Git):** holds the temporary event queue (`journal.json`), the active task, the local search vector cache (`embeddings.json`), backups and the concurrency lock (`.lume.lock`).
 
-### 4. Evidências verificáveis (detecção automática de memória desatualizada)
+### 4. Verifiable evidence (automatic detection of outdated memory)
 
-Um assunto no Lume não precisa ser uma afirmação solta no ar: ele pode apontar para arquivos reais do projeto como **evidência** (`evidence`).
+A topic in Lume doesn't have to be a loose statement: it can point to real project files as **evidence** (`evidence`).
 
-* Quando o agente registra um fato baseado em um arquivo (como um relatório, esquema ou resultado de medição), o Lume grava o hash **SHA-256** daquele arquivo.
-* Para arquivos que apenas crescem no final (como `CHANGELOG.md` ou logs), o modo `--append-only` confere o hash apenas do trecho que já existia: novos acréscimos no fim não invalidam o registro, mas qualquer reescrita do passado é detectada.
-* Se um arquivo de evidência for modificado por fora, o Lume muda automaticamente o estado efetivo daquele assunto para **`revalidate`** (revalidar) na próxima leitura e evita injetar o texto antigo como verdade pronta até que o agente confira o arquivo atualizado.
+* When the agent records a fact based on a file (such as a report, schema or measurement result), Lume stores that file's **SHA-256** hash.
+* For files that only grow at the end (such as `CHANGELOG.md` or logs), the `--append-only` mode checks the hash of only the part that already existed: new additions at the end don't invalidate the record, but any rewrite of the past is detected.
+* If an evidence file is changed elsewhere, Lume automatically switches that topic's effective state to **`revalidate`** on the next read, and avoids injecting the old text as settled truth until the agent checks the updated file.
 
-### 5. Busca em duas camadas: palavras (com tolerância a voz) e sentido
+### 5. Two-layer search: words (tolerant of voice dictation) and meaning
 
-Para encontrar o assunto certo sem entupir a janela de contexto da IA com toda a pasta `memory/`, o Lume combina duas buscas:
+To find the right topic without flooding the AI's context window with the whole `memory/` folder, Lume combines two searches:
 
-* **Busca por palavra (sempre ativa, zero dependências extras):** cria na hora um índice SQLite FTS5 em memória a partir de `memory/topics/`. Ela ignora acentos, variações de plural/gênero e erros fonéticos comuns de transcrição de ditado por voz (por exemplo, buscar por *"analize"* encontra *"análise"*, e *"tracera"* encontra *"traseira"*), dando peso maior a títulos e apelidos (`aliases`).
-* **Busca por sentido (opcional, gratuita e 100% local):** se ativada na instalação, o Lume instala o pacote `fastembed` e o modelo **EmbeddingGemma** (~1,4 GB) num ambiente isolado único do computador (`~/.lume`), compartilhado por todos os seus projetos e sem depender de internet depois do download. Um pequeno servidor local invisível (`127.0.0.1` com token aleatório) mantém o modelo em memória enquanto há uso e desliga sozinho após 30 minutos ocioso. Isso permite achar memórias mesmo quando você pergunta usando palavras completamente diferentes das que foram salvas.
+* **Word search (always on, no extra dependencies):** builds an in-memory SQLite FTS5 index on the fly from `memory/topics/`. It ignores accents, plural/gender variations and common phonetic errors from voice-dictation transcripts (in Portuguese, for example, searching for *"analize"* finds *"análise"*, and *"tracera"* finds *"traseira"*), giving more weight to titles and aliases (`aliases`).
+* **Meaning search (optional, free and 100% local):** if enabled during installation, Lume installs the `fastembed` package and the **EmbeddingGemma** model (~1.4 GB) in a single isolated environment on the computer (`~/.lume`), shared by all your projects and with no internet needed after the download. A small invisible local server (`127.0.0.1` with a random token) keeps the model in memory while it is in use and shuts down by itself after 30 idle minutes. This lets it find memories even when you ask using words completely different from the ones that were saved.
 
-### 6. Proteção durante a compactação da conversa
+### 6. Protection during conversation compaction
 
-Quando uma conversa longa sofre compactação automática ou manual (`/compact`), o risco é perder decisões recentes que o agente ainda não tinha gravado em `memory/`. O Lume atua em três frentes:
+When a long conversation goes through automatic or manual compaction (`/compact`), the risk is losing recent decisions the agent hadn't written to `memory/` yet. Lume acts on three fronts:
 
-1. **Antes ou na detecção da compactação:** salva em `memory/runtime/pre-compact.json` a tarefa ativa e os eventos recentes ainda não revisados. No Claude Code (`PreCompact`) e no Codex (`compact_prompt` em `.codex/config.toml`), orienta o próprio resumo da compactação a preservar decisões, resultados verificáveis, processos em andamento e o próximo passo.
-2. **Registro do resumo (`PostCompact`):** quando o cliente entrega o texto resumido, o Lume o guarda em `memory/runtime/last-compact-summary.md`.
-3. **Na retomada pós-compactação:** tanto no Claude Code e no Codex quanto no Antigravity (onde a queda no número de passos da trajetória ou novo `SessionStart` sinaliza a compactação), o Lume avisa o agente para consolidar os eventos pendentes antes de prosseguir.
+1. **Before compaction, or when it is detected:** it saves the active task and the recent events not yet reviewed in `memory/runtime/pre-compact.json`. In Claude Code (`PreCompact`) and Codex (`compact_prompt` in `.codex/config.toml`), it instructs the compaction summary itself to preserve decisions, verifiable results, ongoing processes and the next step.
+2. **Recording the summary (`PostCompact`):** when the client delivers the summarized text, Lume stores it in `memory/runtime/last-compact-summary.md`.
+3. **On resuming after compaction:** in Claude Code, Codex and Antigravity (where a drop in the number of trajectory steps or a new `SessionStart` signals compaction), Lume tells the agent to consolidate the pending events before moving on.
 
-### 7. Auditoria e manutenção ("faxina") em segundo plano
+### 7. Background audit and maintenance ("cleanup")
 
-Para impedir que a memória vire um depósito desorganizado ao longo de semanas de uso, o comando `audit` verifica regras objetivas de saúde: excesso de assuntos numa mesma tarefa, assuntos vigentes soltos (fora de qualquer tarefa), concentração excessiva num mesmo prefixo ou acúmulo de itens pedindo revalidação.
+To keep the memory from turning into a disorganized dump over weeks of use, the `audit` command checks objective health rules: too many topics in the same task, current topics left loose (outside any task), excessive concentration under one prefix, or a pile-up of items asking for revalidation.
 
-Quando uma reorganização maior é necessária, o comando `maintain` faz primeiro uma **cópia de segurança automática** de `topics/` e `tasks/` (permitindo desfazer com `maintain --restore`) e inicia um agente em segundo plano, sem abrir janelas, autorizado apenas a ler o projeto e executar comandos do Lume para consolidar resumos e atualizar evidências. Ele nunca troca de ferramenta por conta própria sem o usuário saber (respeitando a cota do cliente escolhido).
+When a larger reorganization is needed, the `maintain` command first makes an **automatic backup** of `topics/` and `tasks/` (which can be undone with `maintain --restore`) and starts an agent in the background, without opening windows, allowed only to read the project and run Lume commands to consolidate summaries and update evidence. It never switches tools on its own without the user knowing (respecting the quota of the chosen client).
 
-### 8. Confiança dos hooks e rede de segurança
+### 8. Hook trust and safety net
 
-Cada ferramenta protege a execução de hooks de um jeito: no Claude Code e no Antigravity, os hooks do projeto acompanham a confiança do workspace; no Codex, cada hook novo ou alterado exige aprovação explícita do usuário.
+Each tool protects hook execution in its own way: in Claude Code and Antigravity, project hooks follow the workspace trust; in Codex, each new or changed hook requires explicit approval from the user.
 
-Quando Codex ou Antigravity fazem parte dos clientes escolhidos na instalação, o Lume mantém um bloco delimitado no `AGENTS.md` da raiz. Se os hooks já estiverem rodando, o agente trabalha em silêncio; se por algum motivo o contexto automático não chegar na primeira mensagem da sessão (por exemplo, aprovação pendente no Codex ou hook desativado), o próprio agente avisa como habilitar na interface em uso e já recupera a memória manualmente para você não perder o ritmo.
+When Codex or Antigravity are among the clients chosen at installation, Lume keeps a delimited block in the root `AGENTS.md`. If the hooks are already running, the agent works silently; if for some reason the automatic context doesn't arrive on the first message of the session (for example, approval pending in Codex or a disabled hook), the agent itself explains how to enable it in the interface in use and recovers the memory manually so you don't lose momentum.

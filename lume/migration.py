@@ -32,12 +32,12 @@ def status(storage):
 def plain_path(path):
     info = path.lstat()
     if getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT:
-        raise LumeError(f"Junção ou link na origem da migração: {path}")
+        raise LumeError(f"Junction or link in the migration source: {path}")
     if stat.S_ISDIR(info.st_mode):
         return False
     if stat.S_ISREG(info.st_mode):
         return True
-    raise LumeError(f"Arquivo ou diretório comum esperado na migração: {path}")
+    raise LumeError(f"Regular file or directory expected in the migration: {path}")
 
 
 def walk(path, relative, skip):
@@ -99,7 +99,7 @@ def local_sources(storage):
             if native_record(storage, relative, path):
                 continue
             detach = True
-        # Histórico antigo pode ocupar o mesmo caminho que as revisões do Lume.
+        # Old history may occupy the same path as Lume revisions.
         if not native and parts[0] == "history":
             detach = True
         yield relative, path, detach
@@ -113,7 +113,7 @@ def external_sources(storage, source):
     lume = storage.project / "Lume"
     if (source.is_relative_to(storage.root) or storage.root.is_relative_to(source)
             or source.is_relative_to(lume) or not source.name):
-        raise LumeError("Indique um arquivo ou uma pasta de origem fora de memory/ e Lume/.")
+        raise LumeError("Give a source file or folder outside memory/ and Lume/.")
     root = source.parent if source.is_file() else source
     yield from ((name, path, False) for name, path in walk(source, source.relative_to(root),
                 lambda p: p.name == ".git"))
@@ -144,18 +144,18 @@ def archive(storage, origin, sources):
             with source.open("rb") as stream:
                 storage.write(target, stream)
             if digest(storage.path(target)) != item["sha256"]:
-                raise LumeError(f"A origem mudou durante a cópia: {name}. Execute install novamente.")
+                raise LumeError(f"The source changed during the copy: {name}. Run install again.")
         storage.write(Path(ARCHIVES, identifier, "manifest.json"), json_text(data))
     for name, (source, signature, detach, saved) in files.items():
         if detach:
             archived = storage.path(ARCHIVES, identifier if name in new else saved, "original", name)
             if digest(archived) != signature or digest(storage.path(name)) != signature:
-                raise LumeError(f"A origem ou cópia histórica mudou: {name}. Execute install novamente.")
+                raise LumeError(f"The source or historical copy changed: {name}. Run install again.")
             source.unlink()
 
 
 def prepare(storage, source=None):
-    """Executado com o lock do instalador. Grava o manifesto antes de liberar caminhos reservados."""
+    """Runs under the installer lock. Writes the manifest before releasing reserved paths."""
     if source is not None:
         absolute = Path(source).resolve(strict=True)
         identity = hashlib.sha256(str(absolute).encode("utf-8")).hexdigest()
@@ -165,41 +165,41 @@ def prepare(storage, source=None):
 
 def validate_plan(storage, identifier, manifest, data):
     if not isinstance(data, dict) or set(data) - {"topics", "tasks", "archive_only"}:
-        raise LumeError("O plano deve conter listas topics e tasks e um objeto archive_only.")
+        raise LumeError("The plan must contain topics and tasks lists and an archive_only object.")
     archived_only = data.get("archive_only", {})
     files = manifest["files"]
     if (not isinstance(archived_only, dict) or set(archived_only) - files.keys()
             or not all(isinstance(reason, str) and reason.strip() for reason in archived_only.values())):
-        raise LumeError("archive_only deve indicar arquivos do manifesto e o motivo para só arquivá-los.")
+        raise LumeError("archive_only must list manifest files and the reason to only archive them.")
     combined = {section: records.repository(storage, section) for section in ("topics", "tasks")}
     generated = {"topics": {}, "tasks": {}}
     covered = set(archived_only)
     for section in generated:
         for entry in records.items(data, section, 10000):
             if not isinstance(entry, dict):
-                raise LumeError("Cada registro da migração deve ser um objeto.")
+                raise LumeError("Each migration record must be an object.")
             sources = records.items(entry, "sources", 10000)
             if (not sources or any(not isinstance(name, str) or name not in files for name in sources)
                     or set(sources) & archived_only.keys()):
-                raise LumeError("Cada registro deve indicar em sources arquivos do manifesto ainda em uso.")
+                raise LumeError("Each record must list in sources manifest files still in use.")
             covered.update(sources)
             address = records.key(entry.get("id"))
             if address in combined[section] or storage.path(section, f"{address}.md").exists():
-                raise LumeError(f"Endereço já existente na migração: {section}/{address}.")
+                raise LumeError(f"Address already exists in the migration: {section}/{address}.")
             references = [f"memory/{ARCHIVES}/{identifier}/original/{name}" for name in dict.fromkeys(sources)]
             record = dict(entry)
             if section == "topics":
                 record["evidence"] = records.items(entry, "evidence", 20) + [
-                    {"source": f"Memória legada: {reference}"} for reference in references
+                    {"source": f"Legacy memory: {reference}"} for reference in references
                 ]
             else:
-                record["body"] = records.string(entry, "body", 12000) + "\n\nFontes da memória legada\n" + "\n".join(
+                record["body"] = records.string(entry, "body", 12000) + "\n\nLegacy memory sources\n" + "\n".join(
                     f"- `{reference}`" for reference in references
                 )
             normalized = records.normalize(storage, section, record, refresh=True)
             combined[section][address] = generated[section][address] = normalized
     if missing := files.keys() - covered:
-        raise LumeError("Arquivos ainda sem destino no plano: " + ", ".join(sorted(missing)))
+        raise LumeError("Files still without a destination in the plan: " + ", ".join(sorted(missing)))
     records.validate_references(combined["topics"], combined["tasks"])
     names = records.aliases(combined["topics"])
     for address, record in generated["topics"].items():
@@ -211,25 +211,25 @@ def validate_plan(storage, identifier, manifest, data):
 
 def apply(storage, identifier, data=None):
     if not BATCH.fullmatch(identifier):
-        raise LumeError("Identificador de migração inválido. Consulte migration status.")
+        raise LumeError("Invalid migration identifier. See migration status.")
     root = Path(ARCHIVES, identifier)
     with storage.lock():
         manifest = storage.read_json(root / "manifest.json")
         if manifest is None:
-            raise LumeError(f"Migração inexistente: {identifier}")
+            raise LumeError(f"Migration does not exist: {identifier}")
         if completed := storage.read_json(root / "complete.json"):
             return completed
         for name, item in manifest["files"].items():
             if digest(storage.path(root, "original", name)) != item["sha256"]:
-                raise LumeError(f"Cópia histórica alterada: {name}")
+                raise LumeError(f"Historical copy changed: {name}")
         plan = storage.read_json(root / "plan.json")
         if plan is None:
             if data is None:
-                raise LumeError("Informe o plano validável com migration apply ID --file PLANO.json.")
+                raise LumeError("Provide the plan to validate with migration apply ID --file PLAN.json.")
             plan = {"input": data, "records": validate_plan(storage, identifier, manifest, data)}
             storage.write(root / "plan.json", json_text(plan))
         elif data is not None and data != plan["input"]:
-            raise LumeError("Já existe um plano validado para esta migração. Retome sem --file.")
+            raise LumeError("A validated plan already exists for this migration. Resume without --file.")
         generated = plan["records"]
         combined = {section: records.repository(storage, section) for section in generated}
         pending = []
@@ -241,7 +241,7 @@ def apply(storage, identifier, data=None):
                 if not path.exists():
                     pending.append((target, content))
                 elif path.read_bytes() != content.encode("utf-8"):
-                    raise LumeError(f"Um registro entrou em conflito com o plano validado: {target}")
+                    raise LumeError(f"A record conflicts with the validated plan: {target}")
                 combined[section][address] = record
         records.validate_references(combined["topics"], combined["tasks"])
         for target, content in pending:
