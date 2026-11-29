@@ -8,18 +8,28 @@ import shutil
 import stat
 import subprocess
 import sys
+from tempfile import TemporaryFile
+from threading import Event, Timer
 import tomllib
 
-from .runtime import CODEX_COMPACT_PROMPT, EVENTS, journal
+from . import migration
+from .runtime import CODEX_COMPACT_PROMPT, EVENTS, bounded, journal
 from .storage import LumeError, atomic_write, json_text
 
 
 CLIENTS = ("codex", "claude")
 CODEX_PROJECT_RECORD = "runtime/codex-project.json"
+# Registro da antiga verificação por pedido de teste, substituída pelo lembrete no AGENTS.md.
+OBSOLETE_INSTALL_RECORD = "runtime/project-install.json"
 # Bloco que o Lume mantém no topo de .codex/config.toml (chaves da raiz precisam vir antes das tabelas).
 CODEX_BLOCK_BEGIN = "# >>> Lume: texto do resumo da compactação (gerado por install)"
 CODEX_BLOCK_END = "# <<< Lume"
 CODEX_PROMPT_KEYS = ("compact_prompt", "experimental_compact_prompt_file")
+# Bloco que o Lume mantém no AGENTS.md da raiz. O Codex lê esse arquivo mesmo quando os hooks ainda não
+# foram aprovados, então é dele que vem o lembrete de aprovar os hooks.
+AGENTS_BLOCK_BEGIN = "<!-- >>> Lume: lembrete dos hooks (gerado por install; não edite entre as marcas) -->"
+AGENTS_BLOCK_END = "<!-- <<< Lume -->"
+CODEX_HOOK_REVIEW = "aprove os hooks do Lume em /hooks (Codex CLI) ou em Review hooks (app desktop)"
 # Executáveis que as extensões do VS Code trazem quando a CLI não está no PATH.
 BUNDLED = {
     "claude": ("anthropic.claude-code-*", "resources/native-binary/claude*"),
@@ -245,6 +255,94 @@ def install_codex_compact(storage):
     atomic_write(target, content, check_target)
 
 
+def agents_block(storage):
+    script = Path(__file__).resolve().parents[1] / "lume.py"
+    try:
+        command = "python -B " + script.relative_to(storage.project.resolve()).as_posix()
+    except ValueError:
+        command = "python -B Lume/lume.py"
+    return f"""{AGENTS_BLOCK_BEGIN}
+## Memória do Lume
+
+Faça esta conferência somente na primeira mensagem do usuário em cada sessão do Codex, em silêncio. Confira se o Lume injetou contexto na abertura da sessão ou para essa primeira mensagem. “Lume ativo” e “Lume em segundo plano”, quando vêm do próprio Lume na sessão atual, confirmam que o hook correspondente rodou. Se houver contexto injetado, siga `Lume/PROTOCOL.md` e atenda ao pedido. Pule a consulta de confiança e qualquer mensagem ao usuário sobre a conferência, inclusive um anúncio de que vai conferir.
+
+Se faltar contexto injetado na primeira mensagem, rode `{command} check-hooks` na raiz do projeto para consultar a confiança. O comando abre outro processo do Codex. Confira se `codex_user_config` corresponde ao perfil da sessão ativa antes de aplicar o resultado à sessão. A interface identificada pela variável de ambiente não confirma o perfil.
+
+- Com o mesmo perfil confirmado, `ready: true` indica que os hooks estão aprovados. Avise que há aprovação pendente somente se a interface ativa pedir aprovação ou se a consulta ao mesmo perfil indicar `untrusted`, `modified` ou falta de confiança no projeto.
+- Perfil diferente ou incerto, erro, ou hooks apenas `missing` ou `disabled` são insuficientes para afirmar que falta aprovação. Se a consulta for inconclusiva, siga o contexto do Lume que a sessão ativa recebeu e faça a recuperação manual caso ele falte.
+- Quando precisar da memória manual, atenda o pedido sem esperar resposta: leia `Lume/PROTOCOL.md`, recupere o contexto com `{command} resume` e, antes da resposta final, grave as decisões com `note` e o marco e o próximo passo com `progress`.
+
+Para escolher o caminho de aprovação, identifique a interface pelo contexto da sessão ou pela variável `CODEX_INTERNAL_ORIGINATOR_OVERRIDE`. Um terminal integrado ao VS Code pode estar executando o Codex CLI, então a presença do VS Code ou o caminho do executável, por si só, não identifica a interface.
+
+- **Extensão do VS Code** (`codex_vscode`): engrenagem do painel do Codex → **Codex settings** → **Hooks** → projeto atual.
+- **Codex CLI** (`codex_cli_rs`): digite `/hooks` na sessão interativa do Codex para revisar e aprovar.
+- **App desktop** (`codex_desktop`): clique em **Review hooks** na caixa de mensagem ou abra **Settings → Hooks**.
+
+Mostre apenas o caminho da interface identificada e use o nome do projeto quando o caminho pedir que ele seja selecionado. Se não conseguir identificar a interface, apresente os caminhos com seus rótulos.
+{AGENTS_BLOCK_END}
+"""
+
+
+def agents_path(storage):
+    target = storage.project / "AGENTS.md"
+    try:
+        info = target.lstat()
+    except FileNotFoundError:
+        return target
+    reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    if reparse or not stat.S_ISREG(info.st_mode) or info.st_nlink > 1:
+        raise LumeError(f"Caminho inseguro para as instruções do projeto: {target}")
+    return target
+
+
+def split_agents(text):
+    """Separa o AGENTS.md em (antes, bloco do Lume, depois); o bloco fica vazio se não houver."""
+    start = text.find("<!-- >>> Lume")
+    if start < 0:
+        return text, "", ""
+    end = text.find(AGENTS_BLOCK_END, start)
+    if end < 0:
+        raise LumeError("Bloco do Lume incompleto em AGENTS.md; remova-o e reinstale.")
+    end += len(AGENTS_BLOCK_END)
+    return text[:start], text[start:end], text[end:]
+
+
+def read_agents(storage):
+    try:
+        return agents_path(storage).read_text(encoding="utf-8-sig")
+    except FileNotFoundError:
+        return ""
+
+
+def install_agents_reminder(storage):
+    target = agents_path(storage)
+    original = read_agents(storage)
+    before, block, after = split_agents(original)
+    new_block = agents_block(storage).rstrip("\n")
+    if block:
+        content = before + new_block + after
+    elif original.strip():
+        content = new_block + "\n\n" + original.lstrip("\r\n")
+    else:
+        content = new_block + "\n"
+    if content == original:
+        return
+
+    def check_target():
+        if read_agents(storage) != original:
+            raise LumeError(f"As instruções do projeto mudaram durante a instalação: {target}")
+
+    atomic_write(target, content, check_target)
+
+
+def agents_reminder_registered(storage):
+    try:
+        _, block, _ = split_agents(read_agents(storage))
+    except (LumeError, OSError):
+        return False
+    return block == agents_block(storage).rstrip("\n")
+
+
 def user_compact_prompt():
     home = Path(os.environ.get("CODEX_HOME") or Path.home() / ".codex")
     try:
@@ -263,12 +361,13 @@ def codex_project_registered(storage, hooks):
         return False
 
 
-def install(storage, project=True):
+def install(storage, project=True, import_from=None):
     """Prepara memory/ e, por padrão, registra os hooks onde cada cliente os lê sozinho ao abrir o
     projeto: .claude/settings.local.json (Claude Code) e .codex/ (Codex). Com project=False, grava só
     em memory/ e os hooks valem apenas pelo lançador (run)."""
     configurations = {client: hook_config(storage, client) for client in CLIENTS}
     with storage.lock():
+        migration.prepare(storage, import_from)
         if storage.path("config.json").exists():
             storage.require_initialized()
         for directory in ("topics", "tasks", "runtime"):
@@ -288,6 +387,8 @@ def install(storage, project=True):
             install_claude_project(storage, configurations["claude"])
             install_codex_project(storage, configurations["codex"])
             install_codex_compact(storage)
+            install_agents_reminder(storage)
+            storage.path(OBSOLETE_INSTALL_RECORD).unlink(missing_ok=True)
     return status(storage)
 
 
@@ -305,7 +406,112 @@ def status(storage):
     clients["claude"]["project_hooks_registered"] = claude_project_registered(storage, hook_config(storage, "claude"))
     clients["codex"]["project_hooks_registered"] = codex_project_registered(storage, hook_config(storage, "codex"))
     clients["codex"]["project_compact_prompt"] = codex_compact_state(storage)
+    clients["codex"]["project_agents_reminder"] = agents_reminder_registered(storage)
     return clients
+
+
+def pending_actions(storage):
+    """O que ainda depende do usuário depois do install. Daí em diante, o AGENTS.md lembra a cada sessão."""
+    try:
+        trust = check_codex_hooks(storage)
+    except (LumeError, OSError, ValueError) as exc:
+        return {"codex": {"ready": None, "error": str(exc), "action": (
+            "Não foi possível conferir os hooks no Codex daqui. Ao abrir o Codex neste projeto, "
+            + CODEX_HOOK_REVIEW + " se ele pedir. Enquanto faltar, o AGENTS.md lembra a cada sessão.")}}
+    if trust["ready"]:
+        return {}
+    return {"codex": {"ready": False, "hooks": trust["hooks"],
+                      "codex_user_config": trust["codex_user_config"],
+                      "project_config_disabled_reason": trust["project_config_disabled_reason"],
+                      "action": ("A consulta vale para o perfil do processo que executou o install. "
+                                 "Se a interface do Codex pedir, " + CODEX_HOOK_REVIEW + ".")}}
+
+
+def check_codex_hooks(storage):
+    """Consulta os hooks do projeto com o perfil da CLI que executa o comando."""
+    executable = find_client("codex")
+    if executable is None:
+        raise LumeError("Codex não encontrado para consultar a confiança dos hooks.")
+    configuration = storage.read_json("runtime/codex.json", {})
+    if not configuration.get("hooks"):
+        raise LumeError("Não há registro de hooks do Lume instalados no projeto para o Codex.")
+    configured = configuration["hooks"]
+    target = codex_project_path(storage).resolve()
+    cwd = str(storage.project)
+    requests = (
+        {"id": 1, "method": "initialize", "params": {
+            "clientInfo": {"name": "lume", "version": "1"}, "capabilities": {"experimentalApi": True},
+        }},
+        {"method": "initialized"},
+        {"id": 2, "method": "hooks/list", "params": {"cwds": [cwd]}},
+        {"id": 3, "method": "config/read", "params": {"cwd": cwd, "includeLayers": True}},
+    )
+    responses = {}
+    with TemporaryFile() as stderr, subprocess.Popen([executable, "app-server"], cwd=storage.project,
+                          stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=stderr,
+                          text=True, encoding="utf-8") as process:
+        timed_out = Event()
+
+        def kill_on_timeout():
+            if process.poll() is None:
+                timed_out.set()
+                process.kill()
+
+        def failed():
+            if timed_out.is_set():
+                return LumeError("O Codex não respondeu à consulta de hooks em até 15 segundos.")
+            # O processo pode morrer antes mesmo de receber o handshake.
+            code = process.wait()
+            stderr.seek(0, os.SEEK_END)
+            stderr.seek(max(0, stderr.tell() - 4096))
+            details = bounded(stderr.read().decode("utf-8", errors="replace").strip(), 1500)
+            return LumeError(f"O Codex encerrou a consulta de hooks sem responder (código {code}). {details}".rstrip())
+
+        timeout = Timer(15, kill_on_timeout)
+        timeout.start()
+        try:
+            try:
+                for request in requests:
+                    process.stdin.write(json.dumps(request) + "\n")
+                process.stdin.flush()
+            except BrokenPipeError as exc:
+                raise failed() from exc
+            for line in process.stdout:
+                response = json.loads(line)
+                request_id = response.get("id")
+                if request_id in (1, 2, 3) and "error" in response:
+                    raise LumeError(f"Codex não conseguiu consultar os hooks: {response['error']['message']}")
+                if request_id in (2, 3):
+                    responses[request_id] = response["result"]
+                if len(responses) == 2:
+                    break
+            else:
+                raise failed()
+        finally:
+            timeout.cancel()
+            process.terminate()
+    entries = responses[2]["data"]
+    layers = responses[3].get("layers") or []
+    user_config = next((layer["name"].get("file") for layer in layers if layer["name"]["type"] == "user"), None)
+    project_disabled = next((layer["disabledReason"] for layer in layers if layer.get("disabledReason")
+                             and layer["name"]["type"] == "project"
+                             and Path(layer["name"]["dotCodexFolder"]).resolve() == target.parent), None)
+    hooks = {
+        (item["eventName"].casefold(), item.get("matcher"), item.get("command")): item
+        for entry in entries for item in entry["hooks"] if Path(item["sourcePath"]).resolve() == target
+    }
+    results = {}
+    for event in EVENTS:
+        (group,) = configured[event]
+        item = hooks.get((event.casefold(), group.get("matcher"), group["hooks"][0]["command"])) if group else None
+        results[event] = (item["trustStatus"] if item["enabled"] else "disabled") if item else "missing"
+    return {
+        "ready": all(state in {"trusted", "managed"} for state in results.values()),
+        "codex_user_config": user_config,
+        "project_config_disabled_reason": project_disabled,
+        "hooks": results,
+        "errors": [error["message"] for entry in entries for error in entry["errors"]],
+    }
 
 
 def toml_group(groups):

@@ -59,15 +59,21 @@ def repository(storage, section):
     records = {}
     for candidate in sorted(root.rglob("*.md")):
         path = storage.path(candidate.relative_to(storage.root))
-        record = parse_record(path)
         expected = path.relative_to(root).with_suffix("").as_posix()
-        if key(record.get("id")) != expected:
-            raise LumeError(f"Endereço divergente do caminho: {path}")
-        records[expected] = {
-            **normalize(storage, section, record, refresh=False),
-            "revision": record["revision"],
-        }
+        records[expected] = read_record(storage, section, path, expected)
     return records
+
+
+def read_record(storage, section, path, expected):
+    record = parse_record(path)
+    if key(record.get("id")) != expected:
+        raise LumeError(f"Endereço divergente do caminho: {path}")
+    return {**normalize(storage, section, record, refresh=False), "revision": record["revision"]}
+
+
+def record_text(record):
+    metadata = {field: value for field, value in record.items() if field != "body"}
+    return "---\n" + json.dumps(metadata, indent=2, ensure_ascii=False) + "\n---\n\n" + record["body"] + "\n"
 
 
 def aliases(topics):
@@ -242,9 +248,7 @@ def save(storage, section, data, distinct=False):
             record["topics"] = list(dict.fromkeys(names[entry] for entry in record["topics"]))
         if section == "topics" and prior is not None and not unchanged:
             log_version(storage, address, prior)
-        body = record.pop("body")
-        content = "---\n" + json.dumps(record, indent=2, ensure_ascii=False) + "\n---\n\n" + body + "\n"
-        storage.write(f"{section}/{address}.md", content)
+        storage.write(f"{section}/{address}.md", record_text(record))
         return parse_record(storage.path(f"{section}/{address}.md"))
 
 

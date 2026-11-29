@@ -1,3 +1,4 @@
+from . import migration
 from .records import repository, validate_references
 from .storage import LumeError, json_text
 
@@ -7,6 +8,8 @@ MARKER = "bootstrap.json"
 
 
 def status(storage):
+    if any(batch["state"] == "pending" for batch in migration.status(storage)):
+        return "migration_pending"
     marker = storage.read_json(MARKER)
     if marker is not None:
         if not isinstance(marker, dict) or marker.get("state") not in {"in_progress", "complete"}:
@@ -17,13 +20,13 @@ def status(storage):
     return "available"
 
 
-def transition(storage, action, prompt_observed):
+def transition(storage, action):
     with storage.lock():
         state = status(storage)
+        if state == "migration_pending":
+            raise LumeError("Conclua a migração da memória legada antes da análise inicial. Consulte migration status.")
         if action == "begin":
             if state == "available":
-                if not prompt_observed:
-                    raise LumeError("A análise inicial requer um hook que já tenha recebido um pedido do usuário.")
                 state = "in_progress"
                 storage.write(MARKER, json_text({"state": state}))
             return state

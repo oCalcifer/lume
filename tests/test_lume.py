@@ -92,14 +92,11 @@ class LumeTests(unittest.TestCase):
         self.assertEqual(self.invoke("validate"), {"valid": True, "topics": 1, "tasks": 1})
         self.assertEqual(before, self.snapshot())
 
-    def test_bootstrap_requires_a_prompt_and_resumes_without_repeating(self):
+    def test_bootstrap_resumes_without_repeating(self):
         before = self.snapshot()
         self.assertEqual(self.invoke("install", "--session-only")["bootstrap"], "available")
-        self.hook("codex", "SessionStart")
-        self.assertIn("hook", self.invoke("bootstrap", "begin", status=1))
         result = self.hook("codex", "UserPromptSubmit", prompt="Conclua a instalação do Lume.")
         self.assertIn("Análise inicial", result["hookSpecificOutput"]["additionalContext"])
-        self.hook("codex", "Stop")
         self.assertEqual(self.invoke("bootstrap", "begin"), {"bootstrap": "in_progress"})
         self.invoke("put", "topics", data=self.topic())
         self.assertEqual(self.invoke("install", "--session-only")["bootstrap"], "in_progress")
@@ -116,6 +113,128 @@ class LumeTests(unittest.TestCase):
         self.assertEqual(self.invoke("validate")["topics"], 2)
         self.assertEqual(self.invoke("resume")["topics"][0]["id"], "project/overview")
         self.assertEqual(before, self.snapshot())
+
+    def test_project_install_writes_agents_reminder_and_preserves_memory(self):
+        self.invoke("install", "--session-only")
+        self.invoke("put", "topics", data=self.topic())
+        agents = self.project / "AGENTS.md"
+        self.assertFalse(agents.exists())
+        agents.write_text("# Projeto\n\nRegras do próprio projeto.\n", encoding="utf-8")
+
+        installed = self.invoke("install")
+        self.assertNotIn("verification", installed)
+        self.assertIn("pending", installed)
+        self.assertTrue(installed["clients"]["codex"]["project_agents_reminder"])
+        text = agents.read_text(encoding="utf-8")
+        self.assertTrue(text.startswith("<!-- >>> Lume"))
+        self.assertIn("somente na primeira mensagem do usuário em cada sessão do Codex, em silêncio", text)
+        self.assertIn("na abertura da sessão ou para essa primeira mensagem", text)
+        self.assertIn("Pule a consulta de confiança e qualquer mensagem ao usuário sobre a conferência", text)
+        self.assertIn("Se faltar contexto injetado na primeira mensagem, rode `python -B Lume/lume.py check-hooks`", text)
+        self.assertIn("`codex_user_config` corresponde ao perfil da sessão ativa", text)
+        self.assertIn("Perfil diferente ou incerto", text)
+        self.assertIn("`missing` ou `disabled` são insuficientes", text)
+        self.assertIn("sem esperar resposta", text)
+        self.assertIn("CODEX_INTERNAL_ORIGINATOR_OVERRIDE", text)
+        self.assertIn("**Codex settings** → **Hooks** → projeto atual", text)
+        self.assertIn("digite `/hooks` na sessão interativa do Codex", text)
+        self.assertIn("**Review hooks** na caixa de mensagem ou abra **Settings → Hooks**", text)
+        self.assertIn("Mostre apenas o caminho da interface identificada", text)
+        self.assertTrue(text.endswith("# Projeto\n\nRegras do próprio projeto.\n"))
+        self.assertNotIn(chr(0x2014), text)
+
+        # Reinstalar troca o bloco no lugar, sem duplicar nem mexer no resto.
+        agents.write_text(text.replace("## Memória do Lume", "## Versão antiga"), encoding="utf-8")
+        self.assertFalse(self.invoke("status")["codex"]["project_agents_reminder"])
+        self.invoke("install")
+        self.assertEqual(agents.read_text(encoding="utf-8"), text)
+        self.assertFalse((self.project / "memory" / "runtime" / "project-install.json").exists())
+        self.assertIn("verify-install", self.invoke("verify-install", status=2))
+        self.assertEqual(self.invoke("validate")["topics"], 1)
+
+        agents.write_text("<!-- >>> Lume sem fim\n", encoding="utf-8")
+        self.assertIn("AGENTS.md", self.invoke("install", status=1))
+
+    def test_install_migrates_legacy_files_without_losing_native_records(self):
+        self.invoke("install", "--session-only")
+        self.invoke("put", "topics", data=self.topic())
+        memory = self.project / "memory"
+        native = (memory / "topics/gabinete/aberturas.md").read_bytes()
+        legacy = {
+            "config.json": b'{"schema": 4, "provider": "old"}\r\n',
+            "topics/decisoes.md": b"# Decisoes\r\nUsar SQLite.\r\n",
+            "notes.txt": b"Proximo passo: validar a criacao do banco.\r\n",
+            "dados.bin": b"\xff\x00\xfe",
+        }
+        for name, content in legacy.items():
+            (memory / name).write_bytes(content)
+
+        result = self.invoke("install", "--session-only")
+        self.assertEqual(result["bootstrap"], "migration_pending")
+        batch, = result["migration"]
+        archive = self.project / batch["archive"]
+        for name, content in legacy.items():
+            self.assertEqual((archive / "original" / name).read_bytes(), content)
+        self.assertFalse((memory / "topics/decisoes.md").exists())
+        self.assertEqual((memory / "notes.txt").read_bytes(), legacy["notes.txt"])
+        self.assertIn("migração", self.invoke("bootstrap", "begin", status=1))
+        self.assertEqual(self.invoke("install", "--session-only")["migration"], [batch])
+
+        plan = {
+            "topics": [{"id": "dados/sqlite", "title": "Guardar dados em SQLite", "kind": "decision",
+                        "body": "Usar SQLite.", "sources": ["topics/decisoes.md"]}],
+            "tasks": [{"id": "validar-banco", "title": "Validar banco", "body": "Verificar a criação do banco.",
+                       "state": "active", "next": "Criar o banco local.", "topics": ["dados/ausente"],
+                       "sources": ["notes.txt"]}],
+            "archive_only": {"config.json": "Configuração antiga.", "dados.bin": "Fonte binária."},
+        }
+        plan_file = self.project / "plano.json"
+        plan_file.write_text(json.dumps(plan), encoding="utf-8")
+        args = ("migration", "apply", batch["id"])
+        self.assertIn("Referências inválidas", self.invoke(*args, "--file", str(plan_file), status=1))
+        self.assertFalse((archive / "plan.json").exists())
+        self.assertFalse((memory / "topics/dados/sqlite.md").exists())
+        plan["tasks"][0]["topics"] = ["dados/sqlite"]
+        plan_file.write_text(json.dumps(plan), encoding="utf-8")
+
+        crash = (
+            "import json, sys; from pathlib import Path; sys.path.insert(0, 'Lume')\n"
+            "from lume import migration; from lume.storage import Storage\n"
+            "storage = Storage('.'); write = storage.write\n"
+            "def interrupted(path, content):\n"
+            "    if str(path).startswith('tasks/'): raise OSError('interrompido')\n"
+            "    write(path, content)\n"
+            "storage.write = interrupted\n"
+            "migration.apply(storage, sys.argv[1], json.loads(Path(sys.argv[2]).read_text(encoding='utf-8')))\n"
+        )
+        interrupted = subprocess.run([sys.executable, "-B", "-X", "utf8", "-c", crash, batch["id"], str(plan_file)],
+                                     cwd=self.project, capture_output=True, text=True, encoding="utf-8")
+        self.assertIn("interrompido", interrupted.stderr)
+        self.assertTrue((memory / "topics/dados/sqlite.md").exists())
+        self.assertFalse((memory / "tasks/validar-banco.md").exists())
+        applied = self.invoke(*args)
+        self.assertEqual(applied["state"], "complete")
+        self.assertEqual(self.invoke(*args), applied)
+        self.assertEqual(self.invoke("install", "--session-only")["bootstrap"], "existing")
+        self.assertEqual(self.invoke("validate"), {"valid": True, "topics": 2, "tasks": 1})
+        self.assertEqual((memory / "topics/gabinete/aberturas.md").read_bytes(), native)
+        self.assertIn(batch["archive"], (memory / "topics/dados/sqlite.md").read_text(encoding="utf-8"))
+
+    def test_install_snapshots_external_source_and_reuses_import_batches(self):
+        source = self.project / "exportação"
+        source.mkdir()
+        notes = source / "projeto.md"
+        notes.write_bytes(b"Primeira exportacao.\n")
+        args = ("install", "--session-only", "--import-from", str(source))
+        result = self.invoke(*args)
+        first, = result["migration"]
+        self.assertEqual(self.invoke(*args)["migration"], [first])
+        notes.write_bytes(b"Segunda exportacao.\n")
+        second = self.invoke(*args)["migration"][-1]
+        self.assertNotEqual(first["id"], second["id"])
+        self.assertEqual((self.project / first["archive"] / "original/projeto.md").read_bytes(),
+                         b"Primeira exportacao.\n")
+        self.assertEqual((self.project / second["archive"] / "original/projeto.md").read_bytes(), notes.read_bytes())
 
     def test_codex_project_install_preserves_other_hooks_and_updates_owned_groups(self):
         target = self.project / ".codex" / "hooks.json"

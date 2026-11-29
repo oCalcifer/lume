@@ -3,6 +3,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import shutil
 import stat
 import tempfile
 
@@ -38,7 +39,10 @@ def atomic_write(target, content, check_target):
     with tempfile.NamedTemporaryFile(dir=target.parent, prefix=".lume-", delete=False, mode="wb") as stream:
         temp = Path(stream.name)
         try:
-            stream.write(content.encode("utf-8"))
+            if isinstance(content, str):
+                stream.write(content.encode("utf-8"))
+            else:
+                shutil.copyfileobj(content, stream)
             stream.flush()
             os.fsync(stream.fileno())
         except BaseException:

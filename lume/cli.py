@@ -3,7 +3,7 @@ import json
 from pathlib import Path
 import sys
 
-from . import bootstrap, integrations, maintenance, manage, retrieval, semantic
+from . import bootstrap, integrations, maintenance, manage, migration, retrieval, semantic
 from .records import KINDS, STATES, aliases, key, repository, save, validate_references, view_topic
 from .runtime import briefing, journal, review, run_hook
 from .storage import LumeError, Storage, json_text
@@ -20,10 +20,19 @@ def parser():
     install.add_argument("--semantic", choices=("ask", "none", "embeddinggemma"), default="ask",
                          help="busca por sentido: perguntar uma vez por máquina (padrão), não usar, ou "
                               "instalar o EmbeddingGemma")
+    install.add_argument("--import-from", type=Path, metavar="ORIGEM",
+                         help="arquiva um arquivo ou uma pasta de memória legada de fora de memory/")
+    legacy = commands.add_parser("migration", help="confere e aplica a migração de memórias legadas")
+    legacy_actions = legacy.add_subparsers(dest="action", required=True)
+    legacy_actions.add_parser("status")
+    apply_migration = legacy_actions.add_parser("apply")
+    apply_migration.add_argument("id")
+    apply_migration.add_argument("--file", type=Path, help="plano de migração em JSON")
     meaning = commands.add_parser("semantic", help="busca por sentido, compartilhada pela máquina")
     meaning.add_argument("action", choices=("status", "install", "start", "stop", "reindex", "uninstall"))
     for name in ("status", "validate"):
         commands.add_parser(name)
+    commands.add_parser("check-hooks", help="consulta a confiança dos hooks do Lume no Codex")
     seed = commands.add_parser("bootstrap")
     seed.add_argument("action", choices=("status", "begin", "finish"))
     start = commands.add_parser("run")
@@ -153,9 +162,11 @@ def semantic_on_install(choice):
 def execute(storage, args):
     command = args.command
     if command == "install":
-        clients = integrations.install(storage, project=not args.session_only)
-        return {"installed": True, "clients": clients, "bootstrap": bootstrap.status(storage),
-                "semantic": semantic_on_install(args.semantic)}
+        clients = integrations.install(storage, project=not args.session_only, import_from=args.import_from)
+        batches = migration.status(storage)
+        return {"installed": True, "clients": clients, "bootstrap": bootstrap.status(storage), "migration": batches,
+                "semantic": semantic_on_install(args.semantic),
+                **({"pending": integrations.pending_actions(storage)} if not args.session_only else {})}
     if command == "semantic":
         if args.action == "install":
             return semantic.install()
@@ -176,13 +187,17 @@ def execute(storage, args):
                 marker.unlink(missing_ok=True)
             return {"indexed": len((cache or {}).get("items", {})), **semantic.status()}
         return semantic.status()
+    if command == "check-hooks":
+        return integrations.check_codex_hooks(storage)
     storage.require_initialized()
+    if command == "migration":
+        if args.action == "status":
+            return {"migration": migration.status(storage)}
+        return migration.apply(storage, args.id, input_object(args.file) if args.file else None)
     if command == "bootstrap":
         if args.action == "status":
             return {"bootstrap": bootstrap.status(storage)}
-        clients = journal(storage)["clients"]
-        observed = any(client.get("prompt_observed", False) for client in clients.values())
-        return {"bootstrap": bootstrap.transition(storage, args.action, observed)}
+        return {"bootstrap": bootstrap.transition(storage, args.action)}
     if command == "status":
         return integrations.status(storage)
     if command == "hook":

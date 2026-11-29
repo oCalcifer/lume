@@ -250,11 +250,14 @@ def run_hook(storage, source, payload):
         data = journal(storage)
         has_prompt = event == "UserPromptSubmit" and isinstance(payload.get("prompt"), str)
         previous = data["clients"].get(source, {})
+        at = datetime.now(timezone.utc).isoformat()
+        last_prompt = {"at": at, "session": session} if has_prompt else previous.get("last_prompt")
         data["clients"][source] = {
             "event": event,
-            "at": datetime.now(timezone.utc).isoformat(),
+            "at": at,
             "session": session,
             "prompt_observed": has_prompt or previous.get("prompt_observed", False),
+            **({"last_prompt": last_prompt} if last_prompt else {}),
         }
         if has_prompt:
             capture(data, source, event, session, bounded(payload["prompt"], 6000))
@@ -302,7 +305,8 @@ def run_hook(storage, source, payload):
         # O Codex ignora esse texto; lá as instruções chegam por compact_prompt (integrations.py),
         # e a recuperação usa o estado salvo e o SessionStart com origem compact.
         return BEFORE_COMPACT.format(pending=pending_count)
-    if has_prompt and bootstrap.status(storage) in {"available", "in_progress"}:
+    bootstrap_state = bootstrap.status(storage) if has_prompt else None
+    if bootstrap_state in {"available", "in_progress"}:
         return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": (
             "A configuração do Lume recebeu um pedido e a análise inicial está pendente. "
             "Siga a seção Análise inicial em Lume/INSTALL.md e depois continue o pedido do usuário. "
@@ -314,6 +318,9 @@ def run_hook(storage, source, payload):
             "Durante o trabalho, antes de escrever a resposta final, registre o que for útil e marque "
             "os eventos como revisados conforme Lume/PROTOCOL.md. " + DISCRETION
         )
+        if bootstrap_state == "migration_pending":
+            text += ("\nHá memória legada arquivada com migração pendente. Para concluir a instalação, "
+                     "siga a seção Migrar memória existente em Lume/INSTALL.md.")
         from .retrieval import relevant_context
 
         try:
