@@ -1,0 +1,1 @@
+"""Memória local de projeto."""

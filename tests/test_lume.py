@@ -1,0 +1,695 @@
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+import tempfile
+import unittest
+
+
+SOURCE = Path(__file__).resolve().parents[1]
+
+
+class LumeTests(unittest.TestCase):
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="lume test ")
+        self.addCleanup(temporary.cleanup)
+        self.project = Path(temporary.name) / "projeto com espaço"
+        self.project.mkdir()
+        shutil.copytree(SOURCE, self.project / "Lume", ignore=shutil.ignore_patterns(".git", "__pycache__"))
+        self.script = self.project / "Lume" / "lume.py"
+        self.model = self.project / "modelo.step"
+        self.model.write_text("sem abertura", encoding="utf-8")
+        # Pasta compartilhada da máquina isolada por teste (a real é ~/.lume).
+        self.lume_home = Path(temporary.name) / "lume-home"
+        self.environment = {**os.environ, "LUME_HOME": str(self.lume_home)}
+        self.environment.pop("LUME_FAKE_EMBEDDINGS", None)
+
+    def invoke(self, *arguments, data=None, status=0):
+        process = subprocess.run(
+            [sys.executable, "-B", str(self.script), *arguments],
+            cwd=self.project,
+            input=json.dumps(data) if data is not None else "",
+            capture_output=True,
+            encoding="utf-8",
+            check=False,
+            env=self.environment,
+        )
+        self.assertEqual(status, process.returncode, process.stderr)
+        if status != 0:
+            return process.stderr
+        try:
+            return json.loads(process.stdout)
+        except json.JSONDecodeError:
+            return process.stdout  # hooks que respondem em texto puro
+
+    def topic(self):
+        return {
+            "id": "gabinete/aberturas",
+            "title": "Aberturas do gabinete",
+            "kind": "blocker",
+            "body": "As aberturas não foram encontradas.",
+            "aliases": ["gabinete/entradas"],
+            "evidence": [{"source": "Inspeção", "file": "modelo.step"}],
+        }
+
+    def task(self):
+        return {
+            "id": "modelar-gabinete",
+            "title": "Modelar gabinete",
+            "state": "active",
+            "body": "Modelar o gabinete vazio.",
+            "milestone": "A primeira inspeção da geometria foi concluída.",
+            "next": "Inspecionar as aberturas traseiras.",
+            "topics": ["gabinete/entradas"],
+            "attempts": ["A inspeção por foto não forneceu medidas."],
+        }
+
+    def hook(self, client, event, session="demo", **payload):
+        return self.invoke(
+            "hook", client, data={"cwd": str(self.project), "session_id": session,
+                                  "hook_event_name": event, **payload}
+        )
+
+    def snapshot(self):
+        return {
+            path.relative_to(self.project): path.read_bytes()
+            for path in self.project.rglob("*")
+            if path.is_file() and path.relative_to(self.project).parts[0] != "memory"
+        }
+
+    def test_install_reload_and_writes_stay_in_memory(self):
+        before = self.snapshot()
+        self.assertFalse((self.project / "memory").exists())
+        installed = self.invoke("install", "--session-only")
+        self.assertTrue(installed["clients"]["codex"]["configuration_generated"])
+        self.assertIsNone(installed["clients"]["codex"]["last_hook_observed"])
+        self.invoke("put", "topics", data=self.topic())
+        self.invoke("put", "tasks", data=self.task())
+        self.assertEqual(self.invoke("install", "--session-only")["bootstrap"], "existing")
+        self.assertEqual(self.invoke("bootstrap", "begin"), {"bootstrap": "existing"})
+        self.assertEqual(self.invoke("validate"), {"valid": True, "topics": 1, "tasks": 1})
+        self.assertEqual(before, self.snapshot())
+
+    def test_bootstrap_requires_a_prompt_and_resumes_without_repeating(self):
+        before = self.snapshot()
+        self.assertEqual(self.invoke("install", "--session-only")["bootstrap"], "available")
+        self.hook("codex", "SessionStart")
+        self.assertIn("hook", self.invoke("bootstrap", "begin", status=1))
+        result = self.hook("codex", "UserPromptSubmit", prompt="Conclua a instalação do Lume.")
+        self.assertIn("Análise inicial", result["hookSpecificOutput"]["additionalContext"])
+        self.hook("codex", "Stop")
+        self.assertEqual(self.invoke("bootstrap", "begin"), {"bootstrap": "in_progress"})
+        self.invoke("put", "topics", data=self.topic())
+        self.assertEqual(self.invoke("install", "--session-only")["bootstrap"], "in_progress")
+        self.assertEqual(self.invoke("bootstrap", "begin"), {"bootstrap": "in_progress"})
+        self.assertIn("project/overview", self.invoke("bootstrap", "finish", status=1))
+        self.invoke("put", "topics", data={
+            "id": "project/overview", "title": "Visão geral", "kind": "fact",
+            "body": "O projeto contém um modelo do gabinete.",
+            "evidence": [{"source": "Modelo observado na raiz", "file": "modelo.step"}],
+        })
+        self.assertEqual(self.invoke("bootstrap", "finish"), {"bootstrap": "complete"})
+        self.assertEqual(self.invoke("install", "--session-only")["bootstrap"], "complete")
+        self.assertEqual(self.invoke("bootstrap", "begin"), {"bootstrap": "complete"})
+        self.assertEqual(self.invoke("validate")["topics"], 2)
+        self.assertEqual(self.invoke("resume")["topics"][0]["id"], "project/overview")
+        self.assertEqual(before, self.snapshot())
+
+    def test_codex_project_install_preserves_other_hooks_and_updates_owned_groups(self):
+        target = self.project / ".codex" / "hooks.json"
+        target.parent.mkdir()
+        custom = {"hooks": [{"type": "command", "command": "custom-hook"}]}
+        original = {"description": "Configuração existente", "hooks": {"UserPromptSubmit": [custom]}}
+        target.write_text(json.dumps(original), encoding="utf-8")
+
+        self.assertFalse(self.invoke("install", "--session-only")["clients"]["codex"]["project_hooks_registered"])
+        self.assertEqual(json.loads(target.read_text()), original)
+        codex = self.invoke("install")["clients"]["codex"]
+        self.assertTrue(codex["project_hooks_registered"])
+        self.assertIsNone(codex["last_hook_observed"])
+        initial_bytes = target.read_bytes()
+        self.invoke("install")
+        self.assertEqual(target.read_bytes(), initial_bytes)
+
+        installed = json.loads(initial_bytes)
+        state = self.project / "memory/runtime/codex-project.json"
+        owned = json.loads(state.read_text(encoding="utf-8"))
+        expected = owned["UserPromptSubmit"]
+        stale = {"hooks": [{"type": "command", "command": "previous-lume-hook"}]}
+        owned["UserPromptSubmit"] = stale
+        installed["hooks"]["UserPromptSubmit"][1] = stale
+        state.write_text(json.dumps(owned), encoding="utf-8")
+        target.write_text(json.dumps(installed), encoding="utf-8")
+        self.assertFalse(self.invoke("status")["codex"]["project_hooks_registered"])
+        self.invoke("install")
+        self.assertEqual(json.loads(target.read_bytes())["hooks"]["UserPromptSubmit"], [custom, expected])
+
+    def test_codex_compact_prompt_in_project_and_launcher(self):
+        import tomllib
+
+        sys.path.insert(0, str(self.project / "Lume"))
+        self.addCleanup(sys.path.remove, str(self.project / "Lume"))
+        for name in [m for m in sys.modules if m == "lume" or m.startswith("lume.")]:
+            del sys.modules[name]
+        from lume import integrations
+        from lume.runtime import CODEX_COMPACT_PROMPT
+        from lume.storage import Storage
+
+        codex_home = self.project.parent / "codex-home"
+        codex_home.mkdir()
+        previous = os.environ.get("CODEX_HOME")
+        os.environ["CODEX_HOME"] = str(codex_home)
+        self.addCleanup(lambda: os.environ.__setitem__("CODEX_HOME", previous) if previous is not None
+                        else os.environ.pop("CODEX_HOME", None))
+        self.assertIn("CONTEXT CHECKPOINT COMPACTION", CODEX_COMPACT_PROMPT)
+        self.assertIn("próximo passo", CODEX_COMPACT_PROMPT)
+
+        self.invoke("install", "--session-only")
+        storage = Storage(self.project)
+        self.assertEqual(self.invoke("status")["codex"]["project_compact_prompt"], "absent")
+        arguments = integrations.launch_arguments(storage, "codex")
+        override = arguments[arguments.index("-c", len(arguments) - 2) + 1]
+        self.assertEqual(tomllib.loads(override)["compact_prompt"], CODEX_COMPACT_PROMPT)
+
+        target = self.project / ".codex" / "config.toml"
+        target.parent.mkdir()
+        target.write_text('model = "x"\n\n[projects.outro]\ntrust_level = "trusted"\n', encoding="utf-8")
+        self.invoke("install")
+        config = tomllib.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(config["compact_prompt"], CODEX_COMPACT_PROMPT)
+        self.assertEqual(config["model"], "x")
+        self.assertEqual(config["projects"]["outro"]["trust_level"], "trusted")
+        self.assertEqual(self.invoke("status")["codex"]["project_compact_prompt"], "lume")
+        installed = target.read_bytes()
+        self.invoke("install")
+        self.assertEqual(target.read_bytes(), installed)
+        self.assertEqual(integrations.launch_arguments(storage, "codex"), ["--no-daemon"])
+
+        # Texto antigo do Lume é trocado; texto próprio do usuário nunca é sobrescrito.
+        target.write_text(installed.decode("utf-8").replace("COMPACTION", "OLD"), encoding="utf-8")
+        self.invoke("install")
+        self.assertEqual(target.read_bytes(), installed)
+        own = 'compact_prompt = "meu resumo"\n'
+        target.write_text(own, encoding="utf-8")
+        self.invoke("install")
+        self.assertEqual(target.read_text(encoding="utf-8"), own)
+        self.assertEqual(self.invoke("status")["codex"]["project_compact_prompt"], "other")
+        self.assertNotIn("compact_prompt", " ".join(integrations.launch_arguments(storage, "codex")))
+        target.unlink()
+        (codex_home / "config.toml").write_text('compact_prompt = "global"\n', encoding="utf-8")
+        self.assertNotIn("compact_prompt", " ".join(integrations.launch_arguments(storage, "codex")))
+
+    def test_install_registers_claude_hooks_in_project(self):
+        target = self.project / ".claude" / "settings.local.json"
+        target.parent.mkdir()
+        custom = {"hooks": [{"type": "command", "command": "meu-hook"}]}
+        # Versão antiga, feita à mão, com outro Python: deve ser trocada, não duplicada.
+        old = {"hooks": [{"type": "command", "command": '"C:/velho/python.exe" -B "x/Lume/lume.py" hook claude'}]}
+        original = {"permissions": {"allow": ["Bash(ls)"]}, "hooks": {"Stop": [custom, old]}}
+        target.write_text(json.dumps(original), encoding="utf-8")
+
+        claude = self.invoke("install")["clients"]["claude"]
+        self.assertTrue(claude["project_hooks_registered"])
+        config = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(config["permissions"], original["permissions"])
+        self.assertEqual(len(config["hooks"]["Stop"]), 2)
+        self.assertEqual(config["hooks"]["Stop"][0], custom)
+        command = config["hooks"]["Stop"][1]["hooks"][0]["command"]
+        self.assertIn("hook claude", command)
+        self.assertIn("lume.py", command)
+        self.assertEqual(set(config["hooks"]), {"SessionStart", "UserPromptSubmit", "PostToolUse", "Stop",
+                                                "PreCompact", "PostCompact"})
+        installed = target.read_bytes()
+        self.invoke("install")
+        self.assertEqual(target.read_bytes(), installed)
+
+        # O comando gravado roda de verdade e entrega o evento ao Lume.
+        process = subprocess.run(command, shell=True, cwd=self.project, capture_output=True, encoding="utf-8",
+                                 input=json.dumps({"cwd": str(self.project), "session_id": "s",
+                                                   "hook_event_name": "UserPromptSubmit", "prompt": "oi"}),
+                                 env=self.environment, check=False)
+        self.assertEqual(process.returncode, 0, process.stderr)
+        self.assertTrue(self.invoke("status")["claude"]["last_hook_observed"]["prompt_observed"])
+
+        sys.path.insert(0, str(self.project / "Lume"))
+        self.addCleanup(sys.path.remove, str(self.project / "Lume"))
+        for name in [m for m in sys.modules if m == "lume" or m.startswith("lume.")]:
+            del sys.modules[name]
+        from lume import integrations
+        from lume.storage import Storage
+        self.assertEqual(integrations.launch_arguments(Storage(self.project), "claude"), [])
+
+    def test_codex_project_install_rejects_invalid_config(self):
+        target = self.project / ".codex" / "hooks.json"
+        target.parent.mkdir()
+        target.write_bytes(b'{"hooks": []}')
+        self.assertIn("Configuração inválida", self.invoke("install", status=1))
+        self.assertEqual(target.read_bytes(), b'{"hooks": []}')
+
+    def test_canonical_address_conflict_and_external_change(self):
+        self.invoke("install")
+        topic = self.invoke("put", "topics", data=self.topic())
+        self.invoke("put", "tasks", data=self.task())
+        self.assertEqual(self.invoke("get", "topics", "gabinete/entradas")["id"], topic["id"])
+        self.assertIn("duplicata", self.invoke("put", "topics", data={
+            **self.topic(), "id": "outra/abertura", "aliases": [],
+        }, status=1))
+        updated = self.invoke("put", "topics", data={
+            **topic, "id": "gabinete/entradas", "body": "As aberturas seguem ausentes.",
+        })
+        self.assertEqual(updated["id"], topic["id"])
+        self.assertIn("Revisão", self.invoke("put", "topics", data=topic, status=1))
+        self.model.write_text("com abertura", encoding="utf-8")
+        resumed = self.invoke("resume")
+        self.assertEqual(resumed["topics"][0]["effective_state"], "revalidate")
+        self.assertNotIn("body", resumed["topics"][0])
+        self.invoke("put", "topics", data={
+            **updated, "state": "resolved", "body": "A abertura foi confirmada.",
+            "evidence": self.topic()["evidence"],
+        })
+        self.assertEqual(self.invoke("resume")["topics"], [])
+        self.assertEqual(self.invoke("search", "aberturas")["total"], 0)
+
+    def test_capture_and_compaction_resumption_in_both_clients(self):
+        self.invoke("install")
+        self.invoke("put", "topics", data=self.topic())
+        self.invoke("put", "tasks", data=self.task())
+        for source, target in (("codex", "claude"), ("claude", "codex")):
+            submitted = self.hook(source, "UserPromptSubmit", prompt="Preserve as aberturas. token=segredo-teste")
+            notice = submitted["hookSpecificOutput"]["additionalContext"]
+            self.assertIn("segundo plano", notice)
+            self.assertIn("invisível", notice)
+            self.hook(
+                source, "PostToolUse", tool_name="Bash", tool_input={"command": "python -m unittest"},
+                tool_response={"exit_code": 1},
+            )
+            self.hook(source, "PreCompact")
+            self.hook(source, "PostCompact")
+            for client in (source, target):
+                result = self.hook(client, "SessionStart", source="compact" if client == source else "startup")
+                context = result["hookSpecificOutput"]["additionalContext"]
+                self.assertIn("Preserve as aberturas", context)
+                self.assertIn("exit 1", context)
+                self.assertIn("Inspecionar as aberturas traseiras", context)
+                self.assertNotIn("segredo-teste", context)
+            self.assertEqual(self.hook(source, "Stop"), {})
+            pending = self.invoke("pending")["events"]
+            self.invoke("review", *(row["id"] for row in pending))
+            self.assertEqual(self.invoke("pending")["events"], [])
+
+    def test_short_commands_update_without_full_json(self):
+        self.invoke("install")
+        self.invoke("put", "topics", data=self.topic())
+        self.invoke("put", "tasks", data=self.task())
+        self.assertIn("exige", self.invoke("note", "gabinete/novo", "--body", "Sem título.", status=1))
+        created = self.invoke("note", "resultado/resumo", "--title", "Resumo dos casos", "--kind", "observation",
+                              "--body", "O caso A venceu.", "--file", "modelo.step", "--task-topic")
+        self.assertEqual(created["evidence"][0]["file"], "modelo.step")
+        task = self.invoke("get", "tasks", "modelar-gabinete")
+        self.assertIn("resultado/resumo", task["topics"])
+        updated = self.invoke("note", "resultado/resumo", "--body", "O caso B venceu.", "--source", "Medição")
+        self.assertEqual(updated["title"], "Resumo dos casos")
+        self.assertEqual([item["source"] for item in updated["evidence"]], ["Arquivo do projeto", "Medição"])
+        moved = self.invoke("progress", "--milestone", "Casos comparados.", "--next", "Medir o PC real.",
+                            "--drop", "gabinete/entradas", "--attempt", "A foto não serviu.")
+        self.assertEqual(moved["next"], "Medir o PC real.")
+        self.assertEqual(moved["topics"], ["resultado/resumo"])
+        self.assertEqual(moved["attempts"][-1], "A foto não serviu.")
+        opened = self.invoke("start", "validar-pc", "--title", "Validar no PC real", "--body", "Medir em carga.",
+                             "--next", "Gravar o HWiNFO.", "--topic", "resultado/resumo", "--close-current")
+        self.assertEqual(opened["state"], "active")
+        self.assertEqual(self.invoke("get", "tasks", "modelar-gabinete")["state"], "done")
+        self.assertEqual(self.invoke("resume")["task"]["id"], "validar-pc")
+
+    def test_put_reads_json_file_in_utf8(self):
+        self.invoke("install")
+        entrada = self.project / "entrada.json"
+        entrada.write_text(json.dumps({**self.topic(), "body": "Seta → e acentuação."}, ensure_ascii=False),
+                           encoding="utf-8")
+        self.assertEqual(self.invoke("put", "topics", "--file", str(entrada))["body"], "Seta → e acentuação.")
+
+    def test_append_only_evidence_survives_growth_but_not_rewrite(self):
+        self.invoke("install")
+        log = self.project / "VERSOES.md"
+        log.write_text("# Versões\n\n## Caso A\n", encoding="utf-8")
+        self.invoke("note", "resultado/caso-a", "--title", "Caso A", "--kind", "observation",
+                    "--body", "Caso A registrado.", "--append-only", "VERSOES.md")
+        self.invoke("note", "resultado/caso-a2", "--title", "Caso A2", "--kind", "observation",
+                    "--body", "Caso A2 registrado.", "--file", "VERSOES.md", "--distinct")
+        with log.open("a", encoding="utf-8") as stream:
+            stream.write("\n## Caso B\n")
+        self.assertEqual(self.invoke("get", "topics", "resultado/caso-a")["effective_state"], "current")
+        self.assertEqual(self.invoke("get", "topics", "resultado/caso-a2")["effective_state"], "revalidate")
+        log.write_text("# Versões reescritas\n", encoding="utf-8")
+        self.assertEqual(self.invoke("get", "topics", "resultado/caso-a")["effective_state"], "revalidate")
+
+    def test_compact_resume_review_all_and_audit(self):
+        self.invoke("install")
+        self.invoke("put", "topics", data={**self.topic(), "body": "x" * 5000})
+        self.invoke("put", "tasks", data=self.task())
+        compact = self.invoke("resume")
+        self.assertNotIn("body", compact["topics"][0])
+        self.assertLess(len(compact["topics"][0]["excerpt"]), 400)
+        self.assertIn("maintenance", compact)
+        self.assertEqual(len(self.invoke("resume", "--full")["topics"][0]["body"]), 5000)
+        for prompt in ("primeiro", "segundo"):
+            self.hook("claude", "UserPromptSubmit", prompt=prompt)
+        self.assertIn("IDs", self.invoke("review", status=1))
+        self.assertEqual(len(self.invoke("review", "--all")["reviewed"]), 2)
+        self.assertEqual(self.invoke("pending")["total"], 0)
+        for n in range(6):
+            self.invoke("note", f"cfd/caso-{n}", "--title", f"Caso numero {n}", "--kind", "observation",
+                        "--body", f"Resultado {n}.", "--file", "modelo.step", "--distinct")
+        self.model.write_text("alterado", encoding="utf-8")
+        advice = " ".join(self.invoke("audit")["advice"])
+        self.assertIn("modelo.step", advice)
+        self.assertIn("cfd/", advice)
+        self.assertIn("fora de qualquer tarefa", advice)
+
+    def test_progress_refuses_task_over_topic_limit(self):
+        self.invoke("install")
+        self.invoke("put", "topics", data=self.topic())
+        self.invoke("put", "tasks", data=self.task())
+        for n in range(30):
+            self.invoke("note", f"lote/item-{n}", "--title", f"Item numero {n}", "--kind", "fact",
+                        "--body", "Item.", "--distinct")
+        topics = [f"lote/item-{n}" for n in range(29)]
+        self.invoke("progress", *[arg for name in topics for arg in ("--topic", name)])
+        self.assertIn("Consolide", self.invoke("progress", "--topic", "lote/item-29", status=1))
+
+    def test_compaction_cycle_preserves_and_asks_for_memory_update(self):
+        self.invoke("install")
+        self.invoke("put", "topics", data=self.topic())
+        self.invoke("put", "tasks", data=self.task())
+        self.hook("claude", "UserPromptSubmit", prompt="Decidi usar 2 RS140 na frente.")
+        instructions = self.hook("claude", "PreCompact", trigger="auto", custom_instructions=None)
+        self.assertIsInstance(instructions, str)
+        self.assertIn("Preserve", instructions)
+        self.assertIn("1 evento", instructions)
+        saved = json.loads((self.project / "memory/runtime/pre-compact.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["trigger"], "auto")
+        self.assertIn("2 RS140", saved["pending_events"][0]["text"])
+        self.assertEqual(self.hook("claude", "PostCompact", trigger="auto",
+                                   compact_summary="Resumo: usuário decidiu 2 RS140."), {})
+        summary = (self.project / "memory/runtime/last-compact-summary.md").read_text(encoding="utf-8")
+        self.assertIn("2 RS140", summary)
+        after = self.hook("claude", "SessionStart", source="compact")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("acabou de ser compactada", after)
+        self.assertIn("last-compact-summary.md", after)
+        startup = self.hook("claude", "SessionStart", source="startup")["hookSpecificOutput"]["additionalContext"]
+        self.assertNotIn("acabou de ser compactada", startup)
+
+    def test_codex_compaction_returns_json_and_keeps_state(self):
+        self.invoke("install")
+        self.invoke("put", "topics", data=self.topic())
+        self.invoke("put", "tasks", data=self.task())
+        self.hook("codex", "UserPromptSubmit", prompt="Usar pressão neutra.")
+        self.assertEqual(self.hook("codex", "PreCompact", trigger="auto"), {})
+        saved = json.loads((self.project / "memory/runtime/pre-compact.json").read_text(encoding="utf-8"))
+        self.assertEqual(saved["client"], "codex")
+        self.assertIn("pressão neutra", saved["pending_events"][0]["text"])
+        after = self.hook("codex", "SessionStart", source="compact")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("acabou de ser compactada", after)
+
+    def test_agent_commands_for_both_clients(self):
+        sys.path.insert(0, str(self.project / "Lume"))
+        self.addCleanup(sys.path.remove, str(self.project / "Lume"))
+        for name in [m for m in sys.modules if m == "lume" or m.startswith("lume.")]:
+            del sys.modules[name]
+        from lume import integrations, maintenance
+        from lume.storage import Storage
+
+        self.invoke("install")
+        storage = Storage(self.project)
+        original = integrations.find_client
+        integrations.find_client = lambda client: f"/bin/{client}"
+        self.addCleanup(setattr, integrations, "find_client", original)
+        claude = maintenance.agent_command(storage, "claude", "PROMPT")
+        self.assertEqual(claude[:3], ["/bin/claude", "-p", "PROMPT"])
+        self.assertEqual(claude[claude.index("--model") + 1], "opus")
+        self.assertIn("dontAsk", claude)
+        self.assertNotIn("--max-turns", claude)
+        codex = maintenance.agent_command(storage, "codex", "PROMPT")
+        self.assertEqual(codex[:2], ["/bin/codex", "exec"])
+        self.assertEqual(codex[codex.index("-C") + 1], str(storage.root))
+        self.assertEqual(codex[codex.index("--sandbox") + 1], "workspace-write")
+        self.assertNotIn("-m", codex)
+        self.assertEqual(codex[-1], "PROMPT")
+        self.assertIn("--project", maintenance.lume_command(storage, "codex"))
+        self.assertEqual(maintenance.choose_client(storage, session_client="codex"), "codex")
+        self.assertEqual(maintenance.choose_client(storage, "codex", explicit="claude"), "claude")
+
+    def test_finds_client_bundled_in_vscode_extension(self):
+        home = self.project / "casa"
+        binary = home / ".vscode/extensions/openai.chatgpt-9.9.9-win32-x64/bin/windows-x86_64/codex.exe"
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"")
+        (binary.parent / "codex-command-runner.exe").write_bytes(b"")
+        self.invoke("install")
+        env = {"USERPROFILE": str(home), "HOME": str(home), "PATH": str(Path(sys.executable).parent)}
+        status = self.invoke_env("status", env=env)
+        self.assertEqual(Path(status["codex"]["executable"]), binary)
+        self.assertTrue(status["codex"]["available"])
+
+    def test_ranked_search_ignores_accents_and_closed_topics(self):
+        self.invoke("install")
+        notes = [
+            ("fans/configuracao-final", "Configuração final das ventoinhas",
+             "Duas RS140 na frente, RS120 traseira e radiador no teto."),
+            ("cfd/radiador-vazao", "Vazão do radiador", "O radiador recebe 118 m³/h com a frente a 1200 RPM."),
+            ("gabinete/cores", "Cores do gabinete", "Gabinete branco com iluminação ARGB."),
+        ]
+        for address, title, body in notes:
+            self.invoke("note", address, "--title", title, "--kind", "fact", "--body", body, "--distinct")
+        found = self.invoke("search", "configuracao ventoinhas radiador")
+        self.assertEqual(found["matches"][0]["id"], "fans/configuracao-final")
+        self.assertNotIn("gabinete/cores", [row["id"] for row in found["matches"]])
+        self.invoke("note", "fans/configuracao-final", "--state", "resolved")
+        ids = [row["id"] for row in self.invoke("search", "configuracao ventoinhas")["matches"]]
+        self.assertNotIn("fans/configuracao-final", ids)
+        ids = [row["id"] for row in self.invoke("search", "configuracao ventoinhas", "--all")["matches"]]
+        self.assertIn("fans/configuracao-final", ids)
+
+    def test_search_tolerates_voice_transcription_errors(self):
+        self.invoke("install")
+        self.invoke("note", "decisao/fans-finais", "--title", "Fans da montagem final", "--kind", "decision",
+                    "--body", "Duas RS140 na frente e a traseira em exaustão.")
+        self.invoke("note", "gabinete/cores", "--title", "Cores do gabinete", "--kind", "fact",
+                    "--body", "Gabinete branco com iluminação.")
+        for heard in ("as fãs da montagem", "a tracera em exaustão", "montagens finais"):
+            ids = [row["id"] for row in self.invoke("search", heard)["matches"]]
+            self.assertEqual(ids[:1], ["decisao/fans-finais"], heard)
+            self.assertNotIn("gabinete/cores", ids)
+
+    def test_prompt_injects_relevant_memory_only(self):
+        self.invoke("install")
+        self.invoke("put", "topics", data=self.topic())
+        self.invoke("put", "tasks", data=self.task())
+        self.invoke("note", "fans/configuracao-final", "--title", "Configuração final das ventoinhas",
+                    "--kind", "decision", "--body", "Duas RS140 na frente e RS120 na traseira, sem chapa.")
+        self.invoke("note", "gabinete/cores", "--title", "Cores do gabinete", "--kind", "fact",
+                    "--body", "Gabinete branco.")
+        context = self.hook("claude", "UserPromptSubmit",
+                            prompt="Qual foi a conclusão sobre a configuração das ventoinhas?")
+        text = context["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("possivelmente relevante", text)
+        self.assertIn("fans/configuracao-final", text)
+        self.assertNotIn("gabinete/cores", text)
+        trivial = self.hook("claude", "UserPromptSubmit", prompt="ok, beleza")
+        self.assertNotIn("possivelmente relevante", trivial["hookSpecificOutput"]["additionalContext"])
+
+    def test_history_keeps_versions_dates_and_replacement_chain(self):
+        self.invoke("install")
+        first = self.invoke("note", "fans/teste-a", "--title", "Caso A", "--kind", "observation",
+                            "--body", "Radiador a 30,1 °C.", "--distinct")
+        self.assertTrue(first["created_at"])
+        self.assertNotIn("ended_at", first)
+        self.invoke("note", "fans/teste-b", "--title", "Caso B", "--kind", "observation",
+                    "--body", "Radiador a 29,8 °C.", "--distinct")
+        updated = self.invoke("note", "fans/teste-a", "--body", "Radiador a 30,09 °C.")
+        self.assertEqual(updated["created_at"], first["created_at"])
+        summary = self.invoke("note", "fans/resumo", "--title", "Resumo dos casos", "--kind", "observation",
+                              "--body", "B venceu A.", "--supersedes", "fans/teste-a", "--supersedes",
+                              "fans/teste-b")
+        old = self.invoke("get", "topics", "fans/teste-a")
+        self.assertEqual(old["state"], "superseded")
+        self.assertEqual(old["superseded_by"], "fans/resumo")
+        self.assertTrue(old["ended_at"])
+        chain = self.invoke("history", "fans/resumo")
+        self.assertEqual(chain["replaces"], ["fans/teste-a", "fans/teste-b"])
+        detail = self.invoke("history", "fans/teste-a")
+        self.assertEqual(detail["replaced_by_chain"], ["fans/resumo"])
+        bodies = [version["body"] for version in detail["versions"]]
+        self.assertEqual(bodies[:2], ["Radiador a 30,1 °C.", "Radiador a 30,09 °C."])
+        before = self.invoke("history", "fans/teste-a", "--at", updated["updated_at"])
+        self.assertEqual(before["version"]["body"], "Radiador a 30,09 °C.")
+        self.assertIsNone(self.invoke("history", "fans/teste-a", "--at", "2999-01-01T00:00:00+00:00")["version"])
+        reopened = self.invoke("note", "fans/teste-a", "--state", "current")
+        self.assertNotIn("ended_at", reopened)
+        self.assertNotIn("superseded_by", reopened)
+        self.assertIn("inexistente", self.invoke("note", "fans/teste-b", "--superseded-by", "fans/nao-existe",
+                                                 status=1))
+        self.assertEqual(summary["id"], "fans/resumo")
+        self.assertTrue(self.invoke("validate")["valid"])
+
+    def fake_semantic_install(self):
+        """Simula a instalação compartilhada com o modelo falso (sem baixar o fastembed)."""
+        self.lume_home.mkdir(parents=True, exist_ok=True)
+        (self.lume_home / "installed.json").write_text(json.dumps({
+            "python": sys.executable, "model": "fake-hash-64", "dimensions": 64, "package": "teste",
+        }), encoding="utf-8")
+        self.environment["LUME_FAKE_EMBEDDINGS"] = "1"
+        self.addCleanup(lambda: self.invoke("semantic", "stop"))
+
+    def test_install_asks_for_semantic_only_when_missing(self):
+        asked = self.invoke("install")["semantic"]
+        self.assertFalse(asked["enabled"])
+        self.assertIn("Qual instalar", asked["ask_user"])
+        self.assertEqual(asked["options"], ["none", "small", "large"])
+        refused = self.invoke("install", "--semantic", "none")["semantic"]
+        self.assertEqual(refused["choice"], "none")
+        self.assertFalse((self.lume_home / "venv").exists(), "não deve instalar nada sem permissão")
+        self.assertFalse((self.lume_home / "installed.json").exists())
+        again = self.invoke("install")["semantic"]
+        self.assertNotIn("ask_user", again, "recusa vale para a máquina: não pergunta de novo")
+        self.assertIn("Recusada", again["note"])
+        self.assertEqual(self.invoke("semantic", "status")["choice"], "none")
+        self.fake_semantic_install()
+        reused = self.invoke("install")["semantic"]
+        self.assertTrue(reused["enabled"])
+        self.assertTrue(reused["already_installed"])
+        self.assertNotIn("ask_user", reused)
+
+    def test_hybrid_search_uses_shared_server_and_project_cache(self):
+        self.invoke("install", "--semantic", "none")
+        self.fake_semantic_install()
+        self.invoke("note", "fans/montagem", "--title", "Montagem das ventoinhas", "--kind", "decision",
+                    "--body", "Duas RS140 na frente e RS120 atrás.")
+        self.invoke("note", "gabinete/cores", "--title", "Cores", "--kind", "fact", "--body", "Gabinete branco.")
+        lexical_only = self.invoke("search", "montagem ventoinhas")["matches"]
+        self.assertTrue(all(row["similarity"] is None for row in lexical_only if row["section"] == "topics"))
+        started = self.invoke("semantic", "start")
+        self.assertTrue(started["ready"])
+        self.assertTrue(started["server_running"])
+        self.assertEqual(self.invoke("semantic", "reindex")["indexed"], 2)
+        cache = json.loads((self.project / "memory/runtime/embeddings.json").read_text(encoding="utf-8"))
+        self.assertEqual(sorted(cache["items"]), ["fans/montagem", "gabinete/cores"])
+        hybrid = [row for row in self.invoke("search", "montagem ventoinhas")["matches"] if row["section"] == "topics"]
+        self.assertEqual(hybrid[0]["id"], "fans/montagem")
+        self.assertIsNotNone(hybrid[0]["similarity"])
+        self.invoke("note", "fans/montagem", "--body", "Duas RS140 na frente, RS120 atrás e radiador no teto.")
+        stale = [row for row in self.invoke("search", "radiador teto")["matches"] if row["id"] == "fans/montagem"]
+        self.assertIsNone(stale[0]["similarity"], "registro alterado só entra por palavra até reindexar")
+        self.invoke("semantic", "reindex")  # o mesmo que o hook dispara em segundo plano
+        cache = json.loads((self.project / "memory/runtime/embeddings.json").read_text(encoding="utf-8"))
+        current = self.invoke("get", "topics", "fans/montagem")["revision"]
+        self.assertEqual(cache["items"]["fans/montagem"]["revision"], current)
+        self.assertFalse((self.project / "memory/runtime/reindex.running").exists())
+        self.assertFalse(any(self.project.rglob("*.onnx")), "o modelo não pode ir para o projeto")
+
+    def messy_memory(self):
+        self.invoke("install")
+        self.invoke("put", "topics", data=self.topic())
+        self.invoke("put", "tasks", data=self.task())
+        for n in range(10):
+            self.invoke("note", f"cfd/caso-{n}", "--title", f"Caso numero {n}", "--kind", "observation",
+                        "--body", f"Resultado {n}.", "--file", "modelo.step", "--distinct")
+        self.model.write_text("alterado", encoding="utf-8")
+
+    def fake_agent(self):
+        """Agente falso: registra argumentos e ambiente e grava um resumo pela CLI do Lume."""
+        script = self.project / "agente_falso.py"
+        script.write_text(
+            "import json, os, subprocess, sys\n"
+            "open('agente.json', 'w', encoding='utf-8').write(json.dumps({'args': sys.argv[1:],"
+            " 'flag': os.environ.get('LUME_MAINTENANCE')}))\n"
+            "subprocess.run([sys.executable, '-B', 'Lume/lume.py', 'note', 'cfd/resumo', '--title', 'Resumo',"
+            " '--kind', 'observation', '--body', 'Casos consolidados.', '--task-topic'], check=True)\n",
+            encoding="utf-8")
+        return json.dumps([sys.executable, str(script)])
+
+    def invoke_env(self, *arguments, env, status=0):
+        process = subprocess.run(
+            [sys.executable, "-B", str(self.script), *arguments], cwd=self.project, input="",
+            capture_output=True, encoding="utf-8", check=False, env={**self.environment, **env},
+        )
+        self.assertEqual(status, process.returncode, process.stderr)
+        return json.loads(process.stdout) if status == 0 else process.stderr
+
+    def test_maintenance_backup_agent_and_restore(self):
+        self.messy_memory()
+        report = self.invoke("audit")
+        self.assertTrue(report["reorganize"])
+        result = self.invoke_env("maintain", "--run", "--wait", env={"LUME_AGENT_COMMAND": self.fake_agent()})
+        self.assertEqual(result["exit_code"], 0)
+        self.assertEqual(result["trigger"], "manual")
+        seen = json.loads((self.project / "agente.json").read_text(encoding="utf-8"))
+        self.assertEqual(seen["flag"], "1")
+        self.assertIn("Regras de gestão", seen["args"][-1])
+        self.assertEqual(self.invoke("get", "topics", "cfd/resumo")["title"], "Resumo")
+        self.assertFalse(self.invoke("maintain", "--status")["running"])
+        self.assertEqual(self.invoke("maintain", "--restore")["restored"], result["backup"])
+        self.assertIn("inexistente", self.invoke("get", "topics", "cfd/resumo", status=1))
+        self.assertEqual(self.invoke("get", "tasks", "modelar-gabinete")["topics"], ["gabinete/aberturas"])
+
+    def test_maintenance_auto_is_opt_in_with_cooldown_and_no_recursion(self):
+        self.messy_memory()
+        env = {"LUME_AGENT_COMMAND": self.fake_agent(), "LUME_MAINTENANCE_SYNC": "1"}
+        payload = {"cwd": str(self.project), "session_id": "s", "hook_event_name": "SessionStart"}
+
+        def session_start(extra=None):
+            process = subprocess.run(
+                [sys.executable, "-B", str(self.script), "hook", "claude"], cwd=self.project,
+                input=json.dumps(payload), capture_output=True, encoding="utf-8",
+                env={**self.environment, **env, **(extra or {})},
+            )
+            self.assertEqual(process.returncode, 0, process.stderr)
+            return json.loads(process.stdout)
+
+        self.assertNotIn("Manutenção automática", session_start()["hookSpecificOutput"]["additionalContext"])
+        self.assertFalse((self.project / "agente.json").exists())
+        self.invoke("maintain", "--enable-auto")
+        self.assertIn("Manutenção automática", session_start()["hookSpecificOutput"]["additionalContext"])
+        self.assertTrue((self.project / "agente.json").exists())
+        self.assertEqual(self.invoke("maintain", "--status")["last"]["client"], "claude")
+        (self.project / "agente.json").unlink()
+        session_start()
+        self.assertFalse((self.project / "agente.json").exists(), "intervalo mínimo não respeitado")
+        self.assertEqual(session_start({"LUME_MAINTENANCE": "1"}), {})
+        self.assertIn("não pode iniciar", self.invoke_env("maintain", "--run", env={"LUME_MAINTENANCE": "1"},
+                                                          status=1))
+
+    def test_traversal_and_links_are_refused(self):
+        self.invoke("install")
+        invalid = {**self.topic(), "id": "../fora"}
+        self.assertIn("inválido", self.invoke("put", "topics", data=invalid, status=1))
+        invalid = {**self.topic(), "evidence": [{"source": "Fora", "file": "../fora.txt"}]}
+        self.assertIn("relativo", self.invoke("put", "topics", data=invalid, status=1))
+        target = self.project / "memory" / "runtime" / "journal.json"
+        try:
+            os.link(self.model, target)
+        except OSError as exc:
+            self.skipTest(f"Sistema de arquivos sem suporte a hard links: {exc}")
+        self.assertIn("múltiplos links", self.invoke("status", status=1))
+        self.assertEqual(self.model.read_text(encoding="utf-8"), "sem abertura")
+
+    @unittest.skipUnless(os.name == "nt" and shutil.which("powershell.exe"), "PowerShell no Windows")
+    def test_windows_hook_command_preserves_stdin_and_unicode_path(self):
+        self.invoke("install")
+        config = json.loads((self.project / "memory/runtime/codex.json").read_text(encoding="utf-8"))
+        command = config["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
+        envelope = {
+            "cwd": str(self.project), "session_id": "powershell",
+            "hook_event_name": "UserPromptSubmit", "prompt": "Revisão automática.",
+        }
+        process = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", command],
+            input=json.dumps(envelope), capture_output=True, encoding="utf-8", cwd=self.project,
+        )
+        self.assertEqual(process.returncode, 0, process.stderr)
+        output = json.loads(process.stdout)["hookSpecificOutput"]
+        self.assertEqual(output["hookEventName"], "UserPromptSubmit")
+        self.assertIn("Análise inicial", output["additionalContext"])
+        self.assertEqual(self.invoke("pending")["events"][0]["text"], "Revisão automática.")
