@@ -1,4 +1,9 @@
 __pycache__/
 *.py[cod]
 .venv/
+
+# Execução do Lume (memória, hooks dos clientes, trava) se ele rodar dentro desta pasta
 /memory/
+/.claude/
+/.codex/
+/.lume.lock

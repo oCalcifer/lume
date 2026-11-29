@@ -17,13 +17,11 @@ def parser():
     install.add_argument("--session-only", action="store_true",
                          help="grava só em memory/; os hooks valem apenas pelo lançador (run), sem registro "
                               "em .claude/ e .codex/ do projeto")
-    install.add_argument("--semantic", choices=("ask", "none", "small", "large"), default="ask",
-                         help="busca por sentido: perguntar uma vez por máquina (padrão), não usar, modelo "
-                              "pequeno ou modelo grande")
+    install.add_argument("--semantic", choices=("ask", "none", "embeddinggemma"), default="ask",
+                         help="busca por sentido: perguntar uma vez por máquina (padrão), não usar, ou "
+                              "instalar o EmbeddingGemma")
     meaning = commands.add_parser("semantic", help="busca por sentido, compartilhada pela máquina")
     meaning.add_argument("action", choices=("status", "install", "start", "stop", "reindex", "uninstall"))
-    meaning.add_argument("--size", choices=("small", "large"), default="large",
-                         help="com install, perfil do modelo (troca e apaga o anterior se já houver outro)")
     for name in ("status", "validate"):
         commands.add_parser(name)
     seed = commands.add_parser("bootstrap")
@@ -131,25 +129,25 @@ def semantic_on_install(choice):
     if choice == "ask" and semantic.choice() == "none":
         return {"enabled": False, "installed": False, "choice": "none",
                 "note": "Recusada antes nesta máquina; busca por palavra ativa. Para instalar: semantic install."}
-    options = {key: f"{preset['description']}; {preset['size']}" for key, preset in semantic.PRESETS.items()}
+    model = semantic.MODEL
     question = (f"A busca por sentido (embeddings) não está instalada nesta máquina. É opcional, gratuita e local, "
                 f"e fica em {semantic.home()} uma única vez para todos os projetos. Opções: "
-                f"none (não usar, só busca por palavra); small ({options['small']}); "
-                f"large ({options['large']}). Qual instalar?")
+                f"none (não usar, só busca por palavra) ou embeddinggemma ({model['description']}; "
+                f"{model['size']}). Qual instalar?")
     if choice == "ask" and sys.stdin is not None and sys.stdin.isatty():
         try:
-            answer = input(question + " [none/small/large] ").strip().casefold()
-            choice = answer if answer in {"none", "small", "large"} else "none"
+            answer = input(question + " [none/embeddinggemma] ").strip().casefold()
+            choice = "embeddinggemma" if answer in {"embeddinggemma", "gemma", "sim", "s", "yes", "y"} else "none"
         except (EOFError, OSError):
             pass  # terminal sem quem responda: a pergunta volta para o agente fazer ao usuário
-    if choice in semantic.PRESETS:
-        return {"enabled": True, **semantic.install(choice)}
+    if choice == "embeddinggemma":
+        return {"enabled": True, **semantic.install()}
     if choice == "none":
         semantic.remember_choice("none")
         return {"enabled": False, "installed": False, "choice": "none",
                 "note": "Busca por palavra ativa. A decisão vale para os próximos projetos desta máquina."}
-    return {"enabled": False, "installed": False, "ask_user": question, "options": ["none", "small", "large"],
-            "then": "Execute install --semantic com a resposta (none, small ou large)."}
+    return {"enabled": False, "installed": False, "ask_user": question, "options": ["none", "embeddinggemma"],
+            "then": "Execute install --semantic com a resposta (none ou embeddinggemma)."}
 
 
 def execute(storage, args):
@@ -160,7 +158,7 @@ def execute(storage, args):
                 "semantic": semantic_on_install(args.semantic)}
     if command == "semantic":
         if args.action == "install":
-            return semantic.install(args.size)
+            return semantic.install()
         if args.action == "uninstall":
             return semantic.uninstall()
         if args.action == "start":

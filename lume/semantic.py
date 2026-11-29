@@ -19,43 +19,35 @@ import time
 import urllib.error
 import urllib.request
 
+from .embed_server import MODEL_NAME
 from .storage import LumeError, json_text
 
 PACKAGE = "fastembed"
-# Perfis oferecidos na instalação. Os limites de similaridade dependem da escala de cada modelo.
-PRESETS = {
-    "small": {
-        "model": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
-        "query_prefix": "",
-        "size": "uns 450 MB no total (pacote e modelo)",
-        "description": "pequeno e rápido, multilíngue; lê só o começo de cada registro",
-        "thresholds": {"alone": 0.45, "strong": 0.55, "support": 0.30},
-    },
-    "large": {
-        # EmbeddingGemma 1 (Google, Termos de Uso do Gemma), precisão completa. Em 50 perguntas sobre
-        # memórias em português: registro certo no top 3 em 45, 16 ms por pergunta, 0,93 GB de RAM.
-        "model": "google/embeddinggemma-300m",
-        "query_prefix": "task: search result | query: ",
-        "document_prefix": "title: none | text: ",
-        "size": "uns 1,4 GB no total (pacote e modelo)",
-        "description": "EmbeddingGemma do Google, multilíngue e bem mais preciso; uns 20 ms por pergunta",
-        # Escala do EmbeddingGemma nas memórias de teste: relevantes 0,34–0,46; sem relação abaixo de 0,15.
-        "thresholds": {"alone": 0.40, "strong": 0.42, "support": 0.30},
-    },
+# Modelo da busca por sentido: EmbeddingGemma 1 (Google, Termos de Uso do Gemma), precisão completa.
+# Em 50 perguntas sobre memórias em português: registro certo no top 3 em 45, 16 ms por pergunta e
+# 0,93 GB de RAM no processador.
+MODEL = {
+    "name": "embeddinggemma",
+    "query_prefix": "task: search result | query: ",
+    "document_prefix": "title: none | text: ",
+    "size": "uns 1,4 GB no total (pacote e modelo)",
+    "description": "EmbeddingGemma do Google, multilíngue; uns 16 ms por pergunta",
+    # Escala do EmbeddingGemma nas memórias de teste: relevantes 0,34–0,46; sem relação abaixo de 0,15.
+    "thresholds": {"alone": 0.40, "strong": 0.42, "support": 0.30},
 }
-DEFAULT_SIZE = "large"
 CACHE = "runtime/embeddings.json"
 SERVER_SCRIPT = Path(__file__).with_name("embed_server.py")
 STARTING_GRACE = 180       # segundos em que um início pendente bloqueia outro
 BATCH = 4                  # lotes pequenos: as perguntas passam entre um lote e outro de indexação
-CHOICE = "choice.json"     # decisão da máquina: none, small ou large (não pergunta de novo)
+CHOICE = "choice.json"     # decisão da máquina: none ou embeddinggemma (não pergunta de novo)
 
 
 def choice():
     try:
-        return json.loads((home() / CHOICE).read_text(encoding="utf-8")).get("choice")
+        value = json.loads((home() / CHOICE).read_text(encoding="utf-8")).get("choice")
     except (OSError, ValueError):
         return None
+    return value if value in ("none", MODEL["name"]) else None
 
 
 def remember_choice(value):
@@ -65,9 +57,7 @@ def remember_choice(value):
 
 
 def thresholds():
-    data = info() or {}
-    preset = PRESETS.get(data.get("size"), {})
-    return {**PRESETS["small"]["thresholds"], **preset.get("thresholds", {})}
+    return dict(MODEL["thresholds"])
 
 
 def home():
@@ -77,9 +67,10 @@ def home():
 def info():
     path = home() / "installed.json"
     try:
-        return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
+        data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else None
     except (OSError, ValueError):
         return None
+    return data if isinstance(data, dict) and data.get("model") == MODEL_NAME else None
 
 
 def installed():
@@ -104,23 +95,19 @@ def folder_size(path):
     return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) if path.exists() else 0
 
 
-def install(size=DEFAULT_SIZE):
-    """Cria o ambiente separado, instala o pacote e baixa o modelo do perfil, uma vez por máquina.
+def install():
+    """Cria o ambiente separado, instala o pacote e baixa o modelo, uma vez por máquina.
 
-    Se outro perfil já estiver instalado, troca: apaga o modelo antigo para não ocupar espaço.
+    Se havia outro modelo (de uma versão anterior do Lume), ele é trocado e apagado do disco.
     """
-    if size not in PRESETS:
-        raise LumeError(f"Perfil inválido: {size}. Use: {', '.join(PRESETS)}")
-    preset = PRESETS[size]
     current = info()
-    if installed() and current.get("model") == preset["model"]:
-        document_prefix = preset.get("document_prefix", "")
-        if (current.get("query_prefix") != preset["query_prefix"] or current.get("size") != size
-                or current.get("document_prefix", "") != document_prefix):
-            stop()  # ajustes do perfil mudaram: o servidor recarrega com eles
-            current.update(size=size, query_prefix=preset["query_prefix"], document_prefix=document_prefix)
+    if current and Path(current.get("python", "")).is_file():
+        if (current.get("query_prefix") != MODEL["query_prefix"]
+                or current.get("document_prefix", "") != MODEL["document_prefix"]):
+            stop()  # os prefixos mudaram: o servidor recarrega com eles
+            current.update(query_prefix=MODEL["query_prefix"], document_prefix=MODEL["document_prefix"])
             (home() / "installed.json").write_text(json_text(current), encoding="utf-8")
-        remember_choice(size)
+        remember_choice(MODEL["name"])
         return {"installed": True, "already": True, **status()}
     root = home()
     root.mkdir(parents=True, exist_ok=True)
@@ -129,21 +116,21 @@ def install(size=DEFAULT_SIZE):
     if not python.is_file():
         run([sys.executable, "-m", "venv", str(root / "venv")])
     run([str(python), "-m", "pip", "install", "--disable-pip-version-check", "--quiet", "--upgrade", PACKAGE])
-    env = {**os.environ, "LUME_HOME": str(root), "LUME_EMBED_MODEL": preset["model"]}
+    env = {**os.environ, "LUME_HOME": str(root)}
     probe = json.loads(run([str(python), str(SERVER_SCRIPT), "--download"], env=env).strip().splitlines()[-1])
-    # Troca de perfil: só depois de o novo modelo estar baixado, os outros saem do disco.
+    # Troca de modelo: só depois de o novo estar baixado, os outros saem do disco.
     keep = probe.get("folder")
     if keep and (root / "models" / keep).is_dir():  # sem saber qual é a pasta nova, não apaga nada
         for folder in (root / "models").glob("models--*"):
             if folder.name != keep:
                 shutil.rmtree(folder)
     version = run([str(python), "-c", f"import importlib.metadata as m; print(m.version('{PACKAGE}'))"]).strip()
-    data = {"python": str(python), "size": size, "model": probe["model"], "dimensions": probe["dimensions"],
-            "query_prefix": preset["query_prefix"], "document_prefix": preset.get("document_prefix", ""),
+    data = {"python": str(python), "model": probe["model"], "dimensions": probe["dimensions"],
+            "query_prefix": MODEL["query_prefix"], "document_prefix": MODEL["document_prefix"],
             "package": f"{PACKAGE} {version}",
             "installed_at": datetime.now(timezone.utc).isoformat(), "idle_minutes": 30}
     (root / "installed.json").write_text(json_text(data), encoding="utf-8")
-    remember_choice(size)
+    remember_choice(MODEL["name"])
     return {"installed": True, "already": False, **status()}
 
 
@@ -176,13 +163,13 @@ def request(state, path, payload=None, timeout=2.0):
         return json.loads(response.read().decode("utf-8"))
 
 
-def alive(timeout=0.3):
+def alive(timeout=0.3, *, any_model=False):
     state = server_state()
-    if not state:
+    if not state or (not any_model and state.get("model") != MODEL_NAME):
         return None
     try:
-        request(state, "/health", timeout=timeout)
-        return state
+        health = request(state, "/health", timeout=timeout)
+        return state if any_model or health.get("model") == MODEL_NAME else None
     except (OSError, ValueError, urllib.error.URLError):
         return None
 
@@ -220,7 +207,7 @@ def background_flags():
 
 
 def stop():
-    state = alive()
+    state = alive(any_model=True)
     if state:
         try:
             request(state, "/shutdown", {}, timeout=2.0)
@@ -234,6 +221,8 @@ def stop():
 
 
 def wait_ready(seconds=60.0):
+    if not installed():
+        return False
     start()
     limit = time.monotonic() + seconds
     while time.monotonic() < limit:
@@ -346,7 +335,6 @@ def status():
         "home": str(root),
         "installed": installed(),
         "choice": choice(),
-        "size": data and data.get("size"),
         "model": data and data.get("model"),
         "package": data and data.get("package"),
         "server_running": bool(state),

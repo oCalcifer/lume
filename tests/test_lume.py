@@ -538,7 +538,7 @@ class LumeTests(unittest.TestCase):
         """Simula a instalação compartilhada com o modelo falso (sem baixar o fastembed)."""
         self.lume_home.mkdir(parents=True, exist_ok=True)
         (self.lume_home / "installed.json").write_text(json.dumps({
-            "python": sys.executable, "model": "fake-hash-64", "dimensions": 64, "package": "teste",
+            "python": sys.executable, "model": "google/embeddinggemma-300m", "dimensions": 64, "package": "teste",
         }), encoding="utf-8")
         self.environment["LUME_FAKE_EMBEDDINGS"] = "1"
         self.addCleanup(lambda: self.invoke("semantic", "stop"))
@@ -547,7 +547,7 @@ class LumeTests(unittest.TestCase):
         asked = self.invoke("install")["semantic"]
         self.assertFalse(asked["enabled"])
         self.assertIn("Qual instalar", asked["ask_user"])
-        self.assertEqual(asked["options"], ["none", "small", "large"])
+        self.assertEqual(asked["options"], ["none", "embeddinggemma"])
         refused = self.invoke("install", "--semantic", "none")["semantic"]
         self.assertEqual(refused["choice"], "none")
         self.assertFalse((self.lume_home / "venv").exists(), "não deve instalar nada sem permissão")
@@ -561,6 +561,21 @@ class LumeTests(unittest.TestCase):
         self.assertTrue(reused["enabled"])
         self.assertTrue(reused["already_installed"])
         self.assertNotIn("ask_user", reused)
+
+    def test_install_ignores_obsolete_semantic_model(self):
+        self.lume_home.mkdir()
+        (self.lume_home / "installed.json").write_text(json.dumps({
+            "python": sys.executable, "model": "obsolete-model", "size": "small",
+        }), encoding="utf-8")
+        (self.lume_home / "choice.json").write_text('{"choice":"small"}', encoding="utf-8")
+
+        asked = self.invoke("install")["semantic"]
+        self.assertFalse(asked["enabled"])
+        self.assertEqual(asked["options"], ["none", "embeddinggemma"])
+        started = self.invoke("semantic", "start")
+        self.assertFalse(started["ready"])
+        self.assertFalse(started["installed"])
+        self.assertFalse((self.lume_home / "server.starting").exists())
 
     def test_hybrid_search_uses_shared_server_and_project_cache(self):
         self.invoke("install", "--semantic", "none")

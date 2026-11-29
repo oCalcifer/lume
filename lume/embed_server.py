@@ -23,6 +23,9 @@ import threading
 import time
 
 
+MODEL_NAME = "google/embeddinggemma-300m"
+
+
 def home():
     return Path(os.environ.get("LUME_HOME") or Path.home() / ".lume")
 
@@ -30,18 +33,14 @@ def home():
 def settings():
     path = home() / "installed.json"
     data = json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-    # Na instalação o installed.json ainda não existe: o modelo vem de LUME_EMBED_MODEL.
-    model = os.environ.get("LUME_EMBED_MODEL") or data.get("model")
-    if not model:
-        raise RuntimeError("busca por sentido não instalada (falta installed.json)")
-    return {"model": model, "idle_minutes": data.get("idle_minutes", 30),
+    if data.get("model") != MODEL_NAME:
+        raise RuntimeError("EmbeddingGemma não instalado; execute semantic install")
+    return {"model": MODEL_NAME, "idle_minutes": data.get("idle_minutes", 30),
             "query_prefix": data.get("query_prefix", ""), "document_prefix": data.get("document_prefix", "")}
 
 
 class FakeModel:
     """Embeddings determinísticos por palavras, para testes sem o fastembed."""
-
-    name = "fake-hash-64"
 
     def embed(self, texts):
         for text in texts:
@@ -51,12 +50,12 @@ class FakeModel:
             yield vector
 
 
-def load_model(name):
+def load_model():
     if os.environ.get("LUME_FAKE_EMBEDDINGS"):
         return FakeModel()
     from fastembed import TextEmbedding  # disponível só no ambiente separado
 
-    return TextEmbedding(model_name=name, cache_dir=str(home() / "models"))
+    return TextEmbedding(model_name=MODEL_NAME, cache_dir=str(home() / "models"))
 
 
 def unit(vector):
@@ -67,7 +66,7 @@ def unit(vector):
 
 def serve():
     config = settings()
-    model = load_model(config["model"])
+    model = load_model()
     token = secrets.token_hex(16)
     state = {"last": time.monotonic(), "lock": threading.Lock()}
     state_file = home() / "server.json"
@@ -109,7 +108,7 @@ def serve():
             if not isinstance(texts, list) or not all(isinstance(t, str) for t in texts) or len(texts) > 256:
                 return self.reply(400, {"error": "texts"})
             texts = [t[:4000] for t in texts]
-            # Cada modelo espera um formato próprio para a pergunta e para o texto guardado.
+            # O EmbeddingGemma espera prefixos distintos para perguntas e textos guardados.
             prefix = config["query_prefix"] if payload.get("kind") == "query" else config["document_prefix"]
             if prefix:
                 texts = [prefix + t for t in texts]
@@ -145,17 +144,16 @@ def serve():
 
 
 def download():
-    config = settings()
-    model = load_model(config["model"])
+    model = load_model()
     vector = next(iter(model.embed(["teste de instalação"])))
     folder = None
     if not os.environ.get("LUME_FAKE_EMBEDDINGS"):
         from fastembed import TextEmbedding
 
-        found = [m for m in TextEmbedding.list_supported_models() if m["model"] == config["model"]]
+        found = [m for m in TextEmbedding.list_supported_models() if m["model"] == MODEL_NAME]
         source = found[0].get("sources", {}).get("hf") if found else None
         folder = "models--" + source.replace("/", "--") if source else None
-    print(json.dumps({"model": config["model"], "dimensions": len(list(vector)), "folder": folder}))
+    print(json.dumps({"model": MODEL_NAME, "dimensions": len(list(vector)), "folder": folder}))
 
 
 if __name__ == "__main__":

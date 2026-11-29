@@ -5,7 +5,7 @@ Ao receber o pedido **“implemente o Lume neste projeto”**, leia este arquivo
 1. Na raiz do projeto, execute `python -B Lume/lume.py install`.
    - Se a busca por sentido já estiver instalada nesta máquina, o Lume passa a usá-la sozinho.
    - Se a máquina já recusou antes (`none`), o Lume não pergunta de novo.
-   - Senão, a pergunta é feita uma única vez por máquina, com três opções: `none` (só busca por palavra), `small` (modelo pequeno) ou `large` (modelo grande). Num terminal, o `install` pergunta direto. Executado por um agente, ele devolve `semantic.ask_user` e `semantic.options`: faça a pergunta ao usuário e execute `python -B Lume/lume.py install --semantic RESPOSTA`. A decisão fica em `~/.lume/choice.json` e vale para os próximos projetos.
+   - Senão, a pergunta é feita uma única vez por máquina, com duas opções: `none` (só busca por palavra) ou `embeddinggemma` (busca por sentido com o EmbeddingGemma, uns 1,4 GB). Num terminal, o `install` pergunta direto. Executado por um agente, ele devolve `semantic.ask_user` e `semantic.options`: faça a pergunta ao usuário e execute `python -B Lume/lume.py install --semantic RESPOSTA`. A decisão fica em `~/.lume/choice.json` e vale para os próximos projetos.
 2. Execute `python -B Lume/lume.py validate`.
 3. Abra uma nova sessão do cliente no projeto (direto ou pelo lançador) e confirme em `status` que ele recebeu um pedido do usuário (`last_hook_observed.prompt_observed: true`). Se a instalação começou numa sessão aberta antes dos hooks, continue-a na sessão nova. Relate quais clientes foram preparados e quais tiveram eventos observados.
 4. Na primeira instalação, siga **Análise inicial** depois de verificar a integração.
@@ -38,20 +38,21 @@ A busca por sentido usa embeddings calculados localmente, sem internet depois da
 
 | Comando | O que faz |
 |---|---|
-| `semantic install [--size small\|large]` | Cria o ambiente separado, instala o pacote e baixa o modelo do perfil. Se o mesmo perfil já estiver instalado, não baixa nada; se for outro, troca e apaga o modelo anterior. |
+| `semantic install` | Instala o EmbeddingGemma no ambiente separado. Reaproveita uma instalação do EmbeddingGemma e substitui modelos de versões anteriores. |
 | `semantic status` | Mostra pasta, modelo, pacote, espaço em disco e se o servidor está ativo. |
 | `semantic start` / `semantic stop` | Inicia (e espera carregar) ou encerra o servidor. |
 | `semantic reindex` | Calcula os vetores de todos os assuntos do projeto. |
 | `semantic uninstall` | Apaga o ambiente e o modelo da máquina e registra a recusa (`none`); os projetos voltam para a busca por palavra. |
 
-Perfis, medidos só no processador de um notebook (Intel Core i7 de 13ª geração), com 47 memórias de teste em português:
+O modelo é o EmbeddingGemma 300M do Google, em precisão completa, sob os Termos de Uso do Gemma. Medido só no processador de um notebook (Intel Core i7 de 13ª geração), com 47 memórias de teste em português:
 
-| Perfil | Modelo | Licença | Disco total | RAM do servidor | Cada pergunta | Indexar 47 registros |
-|---|---|---|---|---|---|---|
-| `small` | paraphrase-multilingual-MiniLM-L12-v2 | Apache 2.0 | uns 450 MB | baixa | uns 6 ms | uns 0,7 s |
-| `large` (padrão) | EmbeddingGemma 300M (Google), precisão completa | Termos de Uso do Gemma | uns 1,4 GB | uns 0,9 GB | uns 16 ms | uns 10 s |
+| Disco total | RAM do servidor | Cada pergunta | Indexar 47 registros |
+|---|---|---|---|
+| uns 1,4 GB | uns 0,9 GB | uns 16 ms | uns 10 s |
 
-Em 50 perguntas de teste escritas com outras palavras, o `large` pôs o registro certo em primeiro lugar em 36 e no top 3 em 45; o `small` ficou bem atrás. Placa de vídeo não compensa para este uso: a pergunta já leva uns 16 ms no processador.
+Em 50 perguntas de teste escritas com outras palavras, ele pôs o registro certo em primeiro lugar em 36 e no top 3 em 45.
+
+Se a máquina tiver um modelo de uma versão anterior, o Lume usa a busca por palavra até que você instale o EmbeddingGemma. Os vetores antigos são recalculados com o novo modelo quando a busca por sentido volta a funcionar.
 
 O servidor mantém o modelo na memória, atende só em `127.0.0.1` com um token aleatório, roda dentro da pasta compartilhada, sem janela, e encerra sozinho após 30 minutos sem uso. Os hooks o iniciam quando preciso; enquanto ele carrega, a busca daquele pedido segue só por palavra. Os vetores de cada projeto ficam num cache em `memory/runtime/embeddings.json`, fora do Git. O hook só calcula o vetor da pergunta: registros novos ou alterados são indexados por um processo invisível em segundo plano e, até lá, aparecem só pela busca por palavra.
 
