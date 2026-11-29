@@ -16,7 +16,7 @@ Para as operações do dia a dia, use os comandos curtos. Eles leem a revisão a
 | Atualizar a tarefa ativa | `progress [--milestone M] [--next N] [--topic A] [--drop A] [--attempt T] [--done]` |
 | Abrir a tarefa de uma nova fase | `start ENDEREÇO --title T --body B --next N [--topic A] [--close-current]` |
 | Ver o que precisa de consolidação | `audit` |
-| Reorganizar a memória com um agente em segundo plano | `maintain --run [--wait]` |
+| Reorganizar a memória com um agente em segundo plano | `maintain --run [--client CLIENTE] [--wait]` |
 | Estado da última manutenção | `maintain --status` |
 | Desfazer a última reorganização | `maintain --restore [CÓPIA]` |
 | Ligar ou desligar o disparo automático no projeto | `maintain --enable-auto` ou `maintain --disable-auto` |
@@ -42,7 +42,7 @@ Estas regras evitam que a memória cresça até perder utilidade. O `resume` e o
 5. **Uma tarefa por fase.** Título, corpo e endereço da tarefa descrevem o objetivo atual. Quando o objetivo mudar, encerre a fase e abra outra com `start --close-current`, ligando os assuntos que continuam relevantes. Não acumule fases diferentes na mesma tarefa.
 6. **Limite de assuntos por tarefa.** Uma tarefa aceita até 30 assuntos. Ao passar de 24, consolide: junte resultados parecidos num resumo e marque os detalhes como `superseded`. Não remova assuntos da tarefa só para abrir espaço.
 7. **Nenhum assunto vigente fica solto.** Todo assunto vigente deve estar ligado a uma tarefa aberta (`--task-topic` ou `progress --topic`), ser a visão geral do projeto, ou ser marcado como `resolved` ou `superseded`.
-8. **Memória do Lume e memória do cliente.** Preferências do usuário que valem para qualquer projeto ficam na memória do próprio cliente (Claude Code ou Codex). Fatos, decisões e restrições deste projeto ficam no Lume. Não duplique o mesmo item nas duas.
+8. **Memória do Lume e memória do cliente.** Preferências do usuário que valem para qualquer projeto ficam na memória do próprio cliente (Claude Code, Codex ou Antigravity). Fatos, decisões e restrições deste projeto ficam no Lume. Não duplique o mesmo item nas duas.
 9. **Vocabulário do usuário nos aliases.** A busca compara palavras pelo começo e por uma chave de som aproximada, então tolera plural, gênero, acentos e erros comuns de transcrição de voz ("analize" acha "análise", "xave" acha "chave"). Sinônimos verdadeiros não são deduzidos: quando o usuário chamar um assunto por outro nome, ou uma busca falhar por isso, acrescente esse nome aos `aliases` do assunto. Os pedidos podem vir de ditado por voz; interprete palavras pelo som e pelo contexto antes de agir.
 10. **Substitua, não apague.** Ao trocar um fato por outro, encerre o antigo apontando o substituto (`--supersedes` no novo ou `--superseded-by` no antigo). O Lume registra as datas e guarda as versões anteriores, e `history` mostra o que valia em cada momento.
 11. **Custo baixo por turno.** Num turno sem decisão nem resultado novo, basta `review --all` depois de ler os eventos. Num turno com progresso, um `note` por conclusão e um `progress` no fim costumam bastar.
@@ -70,12 +70,13 @@ Quando a memória fica grande, esparsa ou desatualizada demais para os ajustes d
 
 - `maintain --run` salva uma cópia de `topics/` e `tasks/` em `memory/runtime/backups/` e inicia o agente sem interação. Ele só pode ler o projeto e usar os comandos do Lume, segue as regras de gestão acima e preserva decisões, restrições, correções e preferências do usuário. O registro da execução fica em `memory/runtime/maintenance-*.log`.
 - Com `maintain --enable-auto`, o próprio Lume inicia a manutenção no começo de uma sessão quando o `audit` pede reorganização, respeitando um intervalo mínimo (24 horas por padrão) e nunca a partir da sessão de manutenção. O disparo automático vem desligado: ele abre uma sessão de agente cobrada, então só deve ser ligado por pedido do usuário.
-- O agente roda no Claude Code ou no Codex. Por padrão, a manutenção automática usa o mesmo cliente da sessão que a disparou, e `maintain --run` usa o primeiro disponível (Claude, depois Codex), ou o indicado em `--client`.
+- O agente roda no Claude Code, no Codex ou na CLI do Antigravity (`agy`). Por padrão, a manutenção automática usa o mesmo cliente da sessão que a disparou. Ao acionar `maintain --run` de dentro de uma sessão, passe sempre `--client` com o cliente da sessão atual (`claude`, `codex` ou `antigravity`), para não consumir cota de outro cliente sem o usuário saber. Na execução manual pelo terminal sem `--client`, ele usa o primeiro executável disponível.
   - **Claude:** `claude -p` com o modelo `opus`, `--permission-mode dontAsk`, só leitura e os comandos do Lume liberados; edição de arquivos e acesso à web bloqueados.
   - **Codex:** `codex exec` com `--sandbox workspace-write` e `-C memory/`, de modo que a única pasta gravável é a memória, e `--ephemeral` para não guardar a sessão. Usa o modelo configurado no próprio Codex.
-  - O Lume procura o executável no PATH e, se não achar, dentro das extensões do VS Code (Claude Code e ChatGPT/Codex). `status` mostra o caminho encontrado.
-  - Cliente (`session`, `claude` ou `codex`), modelo e intervalo ficam em `memory/config.json`, na chave `maintenance`. Para outro executável, defina `LUME_AGENT_COMMAND` com uma lista JSON.
-- Se durante o trabalho você perceber que a memória está desatualizada ou inconsistente em muitos pontos, não corrija aos poucos: rode `maintain --run` se o disparo automático estiver ligado ou se o usuário pedir. Caso contrário, aplique as regras de gestão no que estiver ligado à tarefa atual.
+  - **Antigravity:** `agy --mode=accept-edits --sandbox -p`, executado com `memory/` como área de trabalho e usando o modelo configurado no próprio `agy`. Durante a execução, o Lume grava em `memory/.agents/hooks.json` um hook de guarda (`PreToolUse`, comando `guard`) que libera a leitura dos arquivos do projeto e os comandos do Lume que só mexem na memória, e nega todo o resto: edição direta de arquivos, web, navegador, subagentes e outros comandos. O hook é removido ao fim. Se o usuário usa apenas o App ou a IDE do Antigravity sem a CLI `agy` instalada, o Lume não troca de cliente sozinho e informa que é preciso instalar a CLI `agy` ou passar `--client claude` / `--client codex`.
+  - O Lume procura o executável no PATH e, se não achar, nos locais padrão (extensões do VS Code para Claude Code e ChatGPT/Codex; `%LOCALAPPDATA%/agy/bin` para `agy`). `status` mostra o caminho encontrado.
+  - Cliente (`session`, `claude`, `codex` ou `antigravity`), modelo e intervalo ficam em `memory/config.json`, na chave `maintenance`. Para outro executável, defina `LUME_AGENT_COMMAND` com uma lista JSON.
+- Se durante o trabalho você perceber que a memória está desatualizada ou inconsistente em muitos pontos, não corrija aos poucos: rode `maintain --run --client <cliente-da-sessão>` se o disparo automático estiver ligado ou se o usuário pedir. Caso contrário, aplique as regras de gestão no que estiver ligado à tarefa atual.
 - Enquanto `maintain --status` indicar `running: true`, não reorganize a memória; registros pontuais continuam permitidos, e a verificação de revisão evita que um sobrescreva o outro.
 - `maintain --restore` volta à cópia mais recente (ou à indicada) se a reorganização piorar a memória. As cinco cópias mais recentes são mantidas.
 
@@ -85,7 +86,7 @@ Um hook não consegue fazer o modelo agir antes da compactação, então o Lume 
 
 1. **Antes (`PreCompact`).** Nos dois clientes, o Lume salva em `memory/runtime/pre-compact.json` a tarefa ativa e o texto dos eventos pendentes. No Claude Code, também devolve instruções para o resumo da compactação preservar decisões, correções, resultados, trabalhos em andamento, pedidos não atendidos e o próximo passo. O hook do Codex não aceita instruções para o resumo; lá o Lume troca o texto do resumo pela opção `compact_prompt`, com o pedido padrão do Codex mais as mesmas instruções (fixas, sem a contagem de eventos pendentes). O texto vai em `.codex/config.toml` do projeto, gravado pelo `install`, ou, com `install --session-only`, pelo lançador `run codex`.
 2. **Depois (`PostCompact`).** Quando o cliente entrega o resumo gerado (o Claude Code entrega), ele é guardado em `memory/runtime/last-compact-summary.md`.
-3. **Na retomada (`SessionStart` com origem `compact`).** O contexto injetado pede que, antes de continuar o pedido, você leia os eventos pendentes, o resumo e o estado salvo, registre com `note` e `progress` o que ainda não está na memória e marque os eventos como revisados. Faça isso em poucas chamadas.
+3. **Na retomada (`SessionStart` com origem `compact`, ou detecção no Antigravity).** O contexto injetado pede que, antes de continuar o pedido, você leia os eventos pendentes, o resumo e o estado salvo, registre com `note` e `progress` o que ainda não está na memória e marque os eventos como revisados. No Antigravity, como não há evento `PreCompact`, o Lume detecta a compactação quando `SessionStart` dispara de novo numa conversa que já teve pedidos ou quando `initialNumSteps` diminui em `PreInvocation`, salvando `memory/runtime/pre-compact.json` e injetando o aviso na retomada. Faça isso em poucas chamadas.
 
 A melhor proteção continua sendo registrar decisões e resultados no momento em que surgem, como pedem as regras de gestão.
 
@@ -135,4 +136,4 @@ A cada pedido do usuário, o hook informa quantos eventos aguardam revisão. Dur
 
 ## Discrição
 
-O Lume funciona em segundo plano. Responda ao pedido do usuário sem relatar as leituras, os registros ou as revisões feitas no Lume. Fale do Lume quando o usuário perguntar sobre ele ou quando o `AGENTS.md` exigir um aviso na primeira resposta de uma sessão do Codex por falta de contexto automático e de confirmação da aprovação dos hooks para o perfil da sessão ativa.
+O Lume funciona em segundo plano. Responda ao pedido do usuário sem relatar as leituras, os registros ou as revisões feitas no Lume. Fale do Lume quando o usuário perguntar sobre ele ou quando o `AGENTS.md` exigir um aviso na primeira resposta de uma sessão do Codex ou do Antigravity por falta de contexto automático.

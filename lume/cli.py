@@ -16,7 +16,10 @@ def parser():
     install = commands.add_parser("install")
     install.add_argument("--session-only", action="store_true",
                          help="grava só em memory/; os hooks valem apenas pelo lançador (run), sem registro "
-                              "em .claude/ e .codex/ do projeto")
+                              "em .claude/, .codex/ e .agents/ do projeto")
+    install.add_argument("--clients", nargs="+", metavar="CLIENTE",
+                         help="clientes a ativar neste projeto: claude (Claude Code), codex (ChatGPT / Codex), "
+                              "antigravity (Gemini no Antigravity) ou all (todos)")
     install.add_argument("--semantic", choices=("ask", "none", "embeddinggemma"), default="ask",
                          help="busca por sentido: perguntar uma vez por máquina (padrão), não usar, ou "
                               "instalar o EmbeddingGemma")
@@ -40,6 +43,7 @@ def parser():
     start.add_argument("prompt", nargs="?")
     hook = commands.add_parser("hook")
     hook.add_argument("client", choices=integrations.CLIENTS)
+    commands.add_parser("guard", help="hook PreToolUse da manutenção pelo Antigravity (uso interno)")
     put = commands.add_parser("put")
     put.add_argument("section", choices=("topics", "tasks"))
     put.add_argument("--distinct", action="store_true")
@@ -159,14 +163,54 @@ def semantic_on_install(choice):
             "then": "Execute install --semantic com a resposta (none ou embeddinggemma)."}
 
 
+CLIENT_QUESTION = (
+    "Para quais modelos/clientes você quer que o Lume tenha suporte neste projeto? "
+    "Opções (pode incluir um, mais de um ou todos): "
+    "claude (Claude Code), codex (ChatGPT / Codex), antigravity (Gemini no Antigravity) ou all (todos)."
+)
+
+
 def execute(storage, args):
     command = args.command
     if command == "install":
-        clients = integrations.install(storage, project=not args.session_only, import_from=args.import_from)
+        clients = integrations.install(
+            storage, project=not args.session_only, import_from=args.import_from, clients=args.clients,
+        )
+        selected = integrations.configured_clients(storage)
+        if not args.session_only and selected is None and sys.stdin is not None and sys.stdin.isatty():
+            try:
+                answer = input(CLIENT_QUESTION + " [claude/codex/antigravity/all] ").strip()
+                if answer:
+                    clients = integrations.install(storage, project=True, clients=[answer])
+                    selected = integrations.configured_clients(storage)
+            except (EOFError, OSError):
+                pass  # terminal sem quem responda: devolve a pergunta para o agente fazer ao usuário
         batches = migration.status(storage)
-        return {"installed": True, "clients": clients, "bootstrap": bootstrap.status(storage), "migration": batches,
-                "semantic": semantic_on_install(args.semantic),
-                **({"pending": integrations.pending_actions(storage)} if not args.session_only else {})}
+        semantic_state = semantic_on_install(args.semantic)
+        if not args.session_only and selected is None:
+            return {
+                "installed": False,
+                "selected_clients": None,
+                "client_selection": {
+                    "ask_user": CLIENT_QUESTION,
+                    "options": ["claude", "codex", "antigravity", "all"],
+                    "labels": integrations.CLIENT_LABELS,
+                    "then": "Execute install --clients com os clientes escolhidos (ex.: claude antigravity ou all).",
+                },
+                "clients": clients,
+                "bootstrap": bootstrap.status(storage),
+                "migration": batches,
+                "semantic": semantic_state,
+            }
+        return {
+            "installed": True,
+            "selected_clients": selected,
+            "clients": clients,
+            "bootstrap": bootstrap.status(storage),
+            "migration": batches,
+            "semantic": semantic_state,
+            **({"pending": integrations.pending_actions(storage)} if not args.session_only else {}),
+        }
     if command == "semantic":
         if args.action == "install":
             return semantic.install()
@@ -200,6 +244,12 @@ def execute(storage, args):
         return {"bootstrap": bootstrap.transition(storage, args.action)}
     if command == "status":
         return integrations.status(storage)
+    if command == "guard":
+        # Falha fechada: qualquer erro na leitura do pedido vira negação.
+        try:
+            return maintenance.guard(storage, input_object())
+        except (LumeError, OSError, ValueError):
+            return {"decision": "deny", "reason": "Manutenção do Lume: pedido de ferramenta ilegível."}
     if command == "hook":
         return run_hook(storage, args.client, input_object())
     if command == "put":

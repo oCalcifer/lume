@@ -3,6 +3,7 @@ from copy import deepcopy
 import json
 import os
 from pathlib import Path
+import re
 import shlex
 import shutil
 import stat
@@ -17,7 +18,23 @@ from .runtime import CODEX_COMPACT_PROMPT, EVENTS, bounded, journal
 from .storage import LumeError, atomic_write, json_text
 
 
-CLIENTS = ("codex", "claude")
+CLIENTS = ("codex", "claude", "antigravity")
+CLIENT_LABELS = {
+    "claude": "Claude Code",
+    "codex": "ChatGPT / Codex",
+    "antigravity": "Gemini no Antigravity",
+}
+CLIENT_ALIASES = {
+    "codex": "codex",
+    "chatgpt": "codex",
+    "openai": "codex",
+    "claude": "claude",
+    "claude-code": "claude",
+    "cloud": "claude",
+    "antigravity": "antigravity",
+    "gemini": "antigravity",
+    "agy": "antigravity",
+}
 CODEX_PROJECT_RECORD = "runtime/codex-project.json"
 # Registro da antiga verificação por pedido de teste, substituída pelo lembrete no AGENTS.md.
 OBSOLETE_INSTALL_RECORD = "runtime/project-install.json"
@@ -25,8 +42,8 @@ OBSOLETE_INSTALL_RECORD = "runtime/project-install.json"
 CODEX_BLOCK_BEGIN = "# >>> Lume: texto do resumo da compactação (gerado por install)"
 CODEX_BLOCK_END = "# <<< Lume"
 CODEX_PROMPT_KEYS = ("compact_prompt", "experimental_compact_prompt_file")
-# Bloco que o Lume mantém no AGENTS.md da raiz. O Codex lê esse arquivo mesmo quando os hooks ainda não
-# foram aprovados, então é dele que vem o lembrete de aprovar os hooks.
+# Bloco que o Lume mantém no AGENTS.md da raiz. O Codex e o Antigravity leem esse arquivo mesmo quando os
+# hooks ainda não rodaram, então é dele que vem o lembrete e a recuperação manual.
 AGENTS_BLOCK_BEGIN = "<!-- >>> Lume: lembrete dos hooks (gerado por install; não edite entre as marcas) -->"
 AGENTS_BLOCK_END = "<!-- <<< Lume -->"
 CODEX_HOOK_REVIEW = "aprove os hooks do Lume em /hooks (Codex CLI) ou em Review hooks (app desktop)"
@@ -37,19 +54,92 @@ BUNDLED = {
 }
 
 
+def remove_if_empty_dir(folder):
+    try:
+        folder.rmdir()
+    except OSError:
+        pass
+
+
+def parse_clients(values):
+    if isinstance(values, str):
+        values = [values]
+    tokens = [
+        part for raw in values for part in re.split(r"[\s,]+", str(raw).strip().casefold())
+        if part and part not in {"e", "and"}
+    ]
+    if not tokens:
+        raise LumeError(
+            "Informe os clientes desejados: claude (Claude Code), codex (ChatGPT / Codex), "
+            "antigravity (Gemini no Antigravity) ou all (todos)."
+        )
+    if any(token in {"all", "todos", "tudo"} for token in tokens):
+        invalid = [token for token in tokens if token not in {"all", "todos", "tudo", *CLIENT_ALIASES}]
+        if invalid:
+            raise LumeError("Cliente inválido: " + ", ".join(invalid))
+        return list(CLIENTS)
+    invalid = [token for token in tokens if token not in CLIENT_ALIASES]
+    if invalid:
+        raise LumeError(
+            "Cliente inválido: " + ", ".join(invalid)
+            + ". Opções: claude (Claude Code), codex (ChatGPT / Codex), antigravity (Gemini no Antigravity) ou all."
+        )
+    chosen = {CLIENT_ALIASES[token] for token in tokens}
+    return [client for client in CLIENTS if client in chosen]
+
+
+def configured_clients(storage):
+    config = storage.read_json("config.json", {})
+    if not isinstance(config, dict) or config.get("schema") != 1 or "clients" not in config:
+        return None
+    raw = config["clients"]
+    if not isinstance(raw, list) or not raw or any(item not in CLIENTS for item in raw):
+        raise LumeError("Lista de clientes inválida em memory/config.json.")
+    return [client for client in CLIENTS if client in raw]
+
+
+def safe_is_file(path):
+    try:
+        return path.is_file()
+    except OSError:
+        return False
+
+
 def find_client(client):
-    """Caminho do executável do cliente: PATH primeiro, depois a extensão do VS Code mais recente."""
-    found = shutil.which(client)
+    """Caminho do executável do cliente: PATH primeiro, depois os locais padrão da instalação."""
+    binary = "agy" if client == "antigravity" else client
+    found = shutil.which(binary)
     if found is not None:
         return found
+    home = Path.home()
+    if client == "antigravity":
+        names = ("agy.exe", "agy") if os.name == "nt" else ("agy",)
+        roots = [home / "AppData" / "Local" / "agy" / "bin", home / ".local" / "bin", home / ".agy" / "bin"]
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            roots.append(Path(local_app_data) / "agy" / "bin")
+        for root in roots:
+            for name in names:
+                candidate = root / name
+                if safe_is_file(candidate):
+                    return str(candidate)
+        return None
     pattern, inside = BUNDLED[client]
-    names = {client, client + ".exe"}
-    for root in (Path.home() / ".vscode" / "extensions", Path.home() / ".vscode-insiders" / "extensions"):
-        if not root.is_dir():
+    names = {binary, binary + ".exe"}
+    for root in (home / ".vscode" / "extensions", home / ".vscode-insiders" / "extensions"):
+        try:
+            if not root.is_dir():
+                continue
+            extensions = sorted(root.glob(pattern), reverse=True)
+        except OSError:
             continue
-        for extension in sorted(root.glob(pattern), reverse=True):
-            for candidate in sorted(extension.glob(inside)):
-                if candidate.name in names and candidate.is_file():
+        for extension in extensions:
+            try:
+                candidates = sorted(extension.glob(inside))
+            except OSError:
+                continue
+            for candidate in candidates:
+                if candidate.name in names and safe_is_file(candidate):
                     return str(candidate)
     return None
 
@@ -82,6 +172,17 @@ def claude_command(arguments):
 
 def hook_config(storage, client):
     arguments = cli_args(storage, client)
+    if client == "antigravity":
+        handler = {"type": "command", "command": codex_command(arguments), "timeout": 15}
+        return {
+            "lume": {
+                "enabled": True,
+                "SessionStart": [dict(handler)],
+                "PreInvocation": [dict(handler)],
+                "PostToolUse": [{"matcher": "run_command", "hooks": [dict(handler)]}],
+                "Stop": [dict(handler)],
+            }
+        }
     if client == "claude":
         handler = {"type": "command", "command": claude_command(arguments), "timeout": 15}
     else:
@@ -95,12 +196,20 @@ def hook_config(storage, client):
     }
 
 
+def runtime_payload(client, hooks):
+    return hooks if client == "antigravity" else {"hooks": hooks}
+
+
 def codex_project_path(storage, filename="hooks.json"):
     return project_path(storage, ".codex", filename)
 
 
 def claude_project_path(storage):
     return project_path(storage, ".claude", "settings.local.json")
+
+
+def antigravity_project_path(storage):
+    return project_path(storage, ".agents", "hooks.json")
 
 
 def project_path(storage, folder_name, filename):
@@ -159,6 +268,34 @@ def install_codex_project(storage, hooks):
         storage.write(CODEX_PROJECT_RECORD, json_text(owned))
 
 
+def uninstall_codex_project(storage):
+    target = codex_project_path(storage)
+    previous = storage.read_json(CODEX_PROJECT_RECORD, {})
+    if target.exists() and isinstance(previous, dict) and previous:
+        original = read_codex_project(target)
+        config = deepcopy(original)
+        groups_by_event = config.get("hooks", {})
+        for event, old in previous.items():
+            groups = groups_by_event.get(event)
+            if isinstance(groups, list) and old in groups:
+                groups.remove(old)
+            if groups == []:
+                groups_by_event.pop(event, None)
+        if groups_by_event == {}:
+            config.pop("hooks", None)
+        if config != original:
+            if not config:
+                target.unlink()
+                remove_if_empty_dir(target.parent)
+            else:
+                def check_target():
+                    if read_codex_project(codex_project_path(storage)) != original:
+                        raise LumeError(f"Os hooks do projeto mudaram durante a instalação: {target}")
+
+                atomic_write(target, json_text(config), check_target)
+    storage.path(CODEX_PROJECT_RECORD).unlink(missing_ok=True)
+
+
 def lume_group(group):
     """Grupo de hooks que chama o Lume (inclusive versões antigas, de outro Python ou caminho)."""
     hooks = group.get("hooks") if isinstance(group, dict) else None
@@ -188,6 +325,37 @@ def install_claude_project(storage, hooks):
     atomic_write(target, json_text(config), check_target)
 
 
+def uninstall_claude_project(storage):
+    target = claude_project_path(storage)
+    if not target.exists():
+        return
+    original = read_codex_project(target)
+    config = deepcopy(original)
+    groups_by_event = config.get("hooks", {})
+    for event in list(groups_by_event):
+        current = groups_by_event[event]
+        if isinstance(current, list):
+            kept = [group for group in current if not lume_group(group)]
+            if kept:
+                groups_by_event[event] = kept
+            else:
+                groups_by_event.pop(event, None)
+    if groups_by_event == {}:
+        config.pop("hooks", None)
+    if config == original:
+        return
+    if not config:
+        target.unlink()
+        remove_if_empty_dir(target.parent)
+        return
+
+    def check_target():
+        if read_codex_project(claude_project_path(storage)) != original:
+            raise LumeError(f"A configuração do projeto mudou durante a instalação: {target}")
+
+    atomic_write(target, json_text(config), check_target)
+
+
 def claude_project_registered(storage, hooks):
     try:
         configured = read_codex_project(claude_project_path(storage)).get("hooks", {})
@@ -196,6 +364,61 @@ def claude_project_registered(storage, hooks):
     return all(isinstance(configured.get(event), list)
                and [g for g in configured[event] if lume_group(g)] == groups
                for event, groups in hooks.items())
+
+
+def read_antigravity_project(target):
+    try:
+        config = json.loads(target.read_text(encoding="utf-8-sig"))
+    except FileNotFoundError:
+        return {}
+    if not isinstance(config, dict) or any(not isinstance(value, dict) for value in config.values()):
+        raise LumeError(f"Configuração inválida em {target}")
+    return config
+
+
+def install_antigravity_project(storage, hooks):
+    target = antigravity_project_path(storage)
+    original = read_antigravity_project(target)
+    config = deepcopy(original)
+    config["lume"] = deepcopy(hooks["lume"])
+    if config == original:
+        return
+
+    def check_target():
+        if read_antigravity_project(antigravity_project_path(storage)) != original:
+            raise LumeError(f"Os hooks do projeto mudaram durante a instalação: {target}")
+
+    target.parent.mkdir(exist_ok=True)
+    atomic_write(target, json_text(config), check_target)
+
+
+def uninstall_antigravity_project(storage):
+    target = antigravity_project_path(storage)
+    if not target.exists():
+        return
+    original = read_antigravity_project(target)
+    if "lume" not in original:
+        return
+    config = deepcopy(original)
+    config.pop("lume", None)
+    if not config:
+        target.unlink()
+        remove_if_empty_dir(target.parent)
+        return
+
+    def check_target():
+        if read_antigravity_project(antigravity_project_path(storage)) != original:
+            raise LumeError(f"Os hooks do projeto mudaram durante a instalação: {target}")
+
+    atomic_write(target, json_text(config), check_target)
+
+
+def antigravity_project_registered(storage, hooks):
+    try:
+        configured = read_antigravity_project(antigravity_project_path(storage))
+    except (LumeError, OSError, ValueError):
+        return False
+    return configured.get("lume") == hooks["lume"]
 
 
 def compact_block():
@@ -255,16 +478,39 @@ def install_codex_compact(storage):
     atomic_write(target, content, check_target)
 
 
-def agents_block(storage):
+def uninstall_codex_compact(storage):
+    target = codex_project_path(storage, "config.toml")
+    if not target.exists():
+        return
+    original, _ = read_toml(target)
+    rest = without_block(original).strip()
+    if not rest:
+        target.unlink()
+        remove_if_empty_dir(target.parent)
+        return
+    content = rest + "\n"
+    if content == original:
+        return
+
+    def check_target():
+        if read_toml(codex_project_path(storage, "config.toml"))[0] != original:
+            raise LumeError(f"A configuração do projeto mudou durante a instalação: {target}")
+
+    atomic_write(target, content, check_target)
+
+
+def agents_block(storage, selected=None):
+    active = set(CLIENTS if selected is None else selected)
+    if not (active & {"codex", "antigravity"}):
+        return ""
     script = Path(__file__).resolve().parents[1] / "lume.py"
     try:
         command = "python -B " + script.relative_to(storage.project.resolve()).as_posix()
     except ValueError:
         command = "python -B Lume/lume.py"
-    return f"""{AGENTS_BLOCK_BEGIN}
-## Memória do Lume
-
-Faça esta conferência somente na primeira mensagem do usuário em cada sessão do Codex, sem anunciar que vai conferir. Confira se o Lume injetou contexto na abertura da sessão ou para essa primeira mensagem. “Lume ativo” e “Lume em segundo plano”, quando vêm do próprio Lume na sessão atual, confirmam que o hook correspondente rodou. Se houver contexto injetado, siga `Lume/PROTOCOL.md` e atenda ao pedido. Pule a consulta de confiança e qualquer mensagem ao usuário sobre a conferência.
+    sections = ["## Memória do Lume"]
+    if "codex" in active:
+        sections.append(f"""Faça esta conferência somente na primeira mensagem do usuário em cada sessão do Codex, sem anunciar que vai conferir. Confira se o Lume injetou contexto na abertura da sessão ou para essa primeira mensagem. “Lume ativo” e “Lume em segundo plano”, quando vêm do próprio Lume na sessão atual, confirmam que o hook correspondente rodou. Se houver contexto injetado, siga `Lume/PROTOCOL.md` e atenda ao pedido. Pule a consulta de confiança e qualquer mensagem ao usuário sobre a conferência.
 
 Se faltar contexto injetado na primeira mensagem, rode `{command} check-hooks` na raiz do projeto para consultar a confiança. O comando abre outro processo do Codex. Confira se `codex_user_config` corresponde ao perfil da sessão ativa antes de aplicar o resultado à sessão. A interface identificada pela variável de ambiente não confirma o perfil.
 
@@ -278,9 +524,20 @@ Para escolher o caminho de revisão dos hooks, identifique a interface pelo cont
 - **Codex CLI** (`codex_cli_rs`): digite `/hooks` na sessão interativa do Codex para revisar e aprovar.
 - **App desktop** (`codex_desktop`): clique em **Review hooks** na caixa de mensagem ou abra **Settings → Hooks**.
 
-Mostre apenas o caminho da interface identificada e use o nome do projeto quando o caminho pedir que ele seja selecionado. Se não conseguir identificar a interface, apresente os caminhos com seus rótulos.
-{AGENTS_BLOCK_END}
-"""
+Mostre apenas o caminho da interface identificada e use o nome do projeto quando o caminho pedir que ele seja selecionado. Se não conseguir identificar a interface, apresente os caminhos com seus rótulos.""")
+    if "antigravity" in active:
+        sections.append(f"""### Antigravity
+
+Faça esta conferência somente na primeira mensagem do usuário em cada sessão do Antigravity, sem anunciar que vai conferir. Se uma mensagem de sistema injetada pelo próprio Lume nesta sessão trouxer “Lume ativo” ou “Lume em segundo plano” (fora deste `AGENTS.md`), os hooks rodaram: siga `Lume/PROTOCOL.md` e atenda ao pedido sem qualquer mensagem ao usuário sobre a conferência.
+
+Se faltar contexto injetado na primeira mensagem da sessão no Antigravity, avise o usuário nesta primeira resposta que o contexto automático do Lume não chegou e indique como revisar na interface em uso:
+
+- **Antigravity App ou IDE**: confirme a confiança no workspace e verifique se o hook `lume` está ativo no painel do agente (**... → Customizations → Hooks**). Se o Lume acabou de ser instalado durante esta conversa, abra uma nova conversa para carregar `.agents/hooks.json`.
+- **Antigravity CLI** (`agy`): aceite a confiança da pasta ao abrir o projeto e confira `/hooks`.
+
+Em todos os casos sem contexto injetado no Antigravity, faça a recuperação manual e atenda o pedido sem esperar resposta: leia `Lume/PROTOCOL.md`, recupere o contexto com `{command} resume` e, antes da resposta final, grave as decisões com `note` e o marco e o próximo passo com `progress`.""")
+    body = "\n\n".join(sections)
+    return f"{AGENTS_BLOCK_BEGIN}\n{body}\n{AGENTS_BLOCK_END}\n"
 
 
 def agents_path(storage):
@@ -314,12 +571,22 @@ def read_agents(storage):
         return ""
 
 
-def install_agents_reminder(storage):
+def install_agents_reminder(storage, selected=None):
     target = agents_path(storage)
+    new_block = agents_block(storage, selected).rstrip("\n")
+    if not new_block and not target.exists():
+        return
     original = read_agents(storage)
     before, block, after = split_agents(original)
-    new_block = agents_block(storage).rstrip("\n")
-    if block:
+    if not new_block:
+        if not block:
+            return
+        rest = (before.rstrip("\r\n") + ("\n\n" if before.strip() and after.strip() else "") + after.lstrip("\r\n")).strip()
+        if not rest:
+            target.unlink()
+            return
+        content = rest + "\n"
+    elif block:
         content = before + new_block + after
     elif original.strip():
         content = new_block + "\n\n" + original.lstrip("\r\n")
@@ -335,12 +602,18 @@ def install_agents_reminder(storage):
     atomic_write(target, content, check_target)
 
 
-def agents_reminder_registered(storage):
+def agents_reminder_registered(storage, client=None):
+    selected = configured_clients(storage)
+    if selected is None or (client is not None and client not in selected):
+        return False
+    expected = agents_block(storage, selected).rstrip("\n")
+    if not expected:
+        return False
     try:
         _, block, _ = split_agents(read_agents(storage))
     except (LumeError, OSError):
         return False
-    return block == agents_block(storage).rstrip("\n")
+    return block == expected
 
 
 def user_compact_prompt():
@@ -361,10 +634,11 @@ def codex_project_registered(storage, hooks):
         return False
 
 
-def install(storage, project=True, import_from=None):
-    """Prepara memory/ e, por padrão, registra os hooks onde cada cliente os lê sozinho ao abrir o
-    projeto: .claude/settings.local.json (Claude Code) e .codex/ (Codex). Com project=False, grava só
-    em memory/ e os hooks valem apenas pelo lançador (run)."""
+def install(storage, project=True, import_from=None, clients=None):
+    """Prepara memory/ e registra os hooks apenas para os clientes escolhidos pelo usuário:
+    .claude/settings.local.json (Claude Code), .codex/ (Codex) e .agents/hooks.json (Antigravity).
+    Com project=False, grava só em memory/ e os hooks valem apenas pelo lançador (run)."""
+    parsed = parse_clients(clients) if clients is not None else None
     configurations = {client: hook_config(storage, client) for client in CLIENTS}
     with storage.lock():
         migration.prepare(storage, import_from)
@@ -379,23 +653,51 @@ def install(storage, project=True, import_from=None):
         for filename, content in ignored.items():
             if not storage.path(filename).exists():
                 storage.write(filename, content)
-        for client, hooks in configurations.items():
-            storage.write(f"runtime/{client}.json", json_text({"hooks": hooks}))
-        if not storage.path("config.json").exists():
-            storage.write("config.json", json_text({"schema": 1}))
-        if project:
-            install_claude_project(storage, configurations["claude"])
-            install_codex_project(storage, configurations["codex"])
-            install_codex_compact(storage)
-            install_agents_reminder(storage)
+        config_data = storage.read_json("config.json", None) or {"schema": 1}
+        if parsed is not None:
+            config_data = {**config_data, "schema": 1, "clients": parsed}
+            storage.write("config.json", json_text(config_data))
+        elif not storage.path("config.json").exists():
+            storage.write("config.json", json_text(config_data))
+        selected = configured_clients(storage)
+        if not project:
+            active = selected or list(CLIENTS)
+            for client in CLIENTS:
+                if client in active:
+                    storage.write(f"runtime/{client}.json", json_text(runtime_payload(client, configurations[client])))
+                else:
+                    storage.path(f"runtime/{client}.json").unlink(missing_ok=True)
+        elif selected is not None:
+            for client in CLIENTS:
+                if client in selected:
+                    storage.write(f"runtime/{client}.json", json_text(runtime_payload(client, configurations[client])))
+                else:
+                    storage.path(f"runtime/{client}.json").unlink(missing_ok=True)
+            if "claude" in selected:
+                install_claude_project(storage, configurations["claude"])
+            else:
+                uninstall_claude_project(storage)
+            if "codex" in selected:
+                install_codex_project(storage, configurations["codex"])
+                install_codex_compact(storage)
+            else:
+                uninstall_codex_project(storage)
+                uninstall_codex_compact(storage)
+            if "antigravity" in selected:
+                install_antigravity_project(storage, configurations["antigravity"])
+            else:
+                uninstall_antigravity_project(storage)
+            install_agents_reminder(storage, selected)
             storage.path(OBSOLETE_INSTALL_RECORD).unlink(missing_ok=True)
     return status(storage)
 
 
 def status(storage):
     data = journal(storage)
+    selected = configured_clients(storage)
     clients = {
         client: {
+            "enabled": client in selected if selected is not None else False,
             "available": find_client(client) is not None,
             "executable": find_client(client),
             "configuration_generated": storage.path(f"runtime/{client}.json").is_file(),
@@ -406,12 +708,19 @@ def status(storage):
     clients["claude"]["project_hooks_registered"] = claude_project_registered(storage, hook_config(storage, "claude"))
     clients["codex"]["project_hooks_registered"] = codex_project_registered(storage, hook_config(storage, "codex"))
     clients["codex"]["project_compact_prompt"] = codex_compact_state(storage)
-    clients["codex"]["project_agents_reminder"] = agents_reminder_registered(storage)
+    clients["codex"]["project_agents_reminder"] = agents_reminder_registered(storage, "codex")
+    clients["antigravity"]["project_hooks_registered"] = antigravity_project_registered(
+        storage, hook_config(storage, "antigravity")
+    )
+    clients["antigravity"]["project_agents_reminder"] = agents_reminder_registered(storage, "antigravity")
     return clients
 
 
 def pending_actions(storage):
     """O que ainda depende do usuário depois do install. Daí em diante, o AGENTS.md lembra a cada sessão."""
+    selected = configured_clients(storage) or []
+    if "codex" not in selected:
+        return {}
     try:
         trust = check_codex_hooks(storage)
     except (LumeError, OSError, ValueError) as exc:
@@ -530,8 +839,14 @@ def launch_arguments(storage, client):
     configuration = storage.read_json(f"runtime/{client}.json")
     if configuration is None:
         raise LumeError("Configuração ausente. Execute install novamente.")
-    if configuration != {"hooks": hook_config(storage, client)}:
+    if configuration != runtime_payload(client, hook_config(storage, client)):
         raise LumeError("Configuração de hooks divergente. Execute install para regenerá-la.")
+    if client == "antigravity":
+        if not antigravity_project_registered(storage, configuration):
+            raise LumeError(
+                "O Antigravity lê hooks apenas de .agents/hooks.json; execute install sem --session-only."
+            )
+        return []
     if client == "claude":
         # Com os hooks no projeto, passá-los de novo por --settings faria cada um rodar duas vezes.
         if claude_project_registered(storage, configuration["hooks"]):
@@ -550,6 +865,8 @@ def launch_arguments(storage, client):
 def launch(storage, client, extra):
     executable = find_client(client)
     if executable is None:
+        if client == "antigravity":
+            raise LumeError("CLI do Antigravity (agy) não encontrada no PATH nem nos locais padrão.")
         raise LumeError(f"Executável {client} não encontrado no PATH nem nas extensões do VS Code.")
     if any(arg.startswith("-") for arg in extra[:1]):
         raise LumeError("O argumento opcional deve ser um prompt inicial.")

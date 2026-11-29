@@ -121,7 +121,9 @@ class LumeTests(unittest.TestCase):
         self.assertFalse(agents.exists())
         agents.write_text("# Projeto\n\nRegras do próprio projeto.\n", encoding="utf-8")
 
-        installed = self.invoke("install")
+        installed = self.invoke("install", "--clients", "all")
+        self.assertTrue(installed["installed"])
+        self.assertEqual(installed["selected_clients"], ["codex", "claude", "antigravity"])
         self.assertNotIn("verification", installed)
         self.assertIn("pending", installed)
         self.assertTrue(installed["clients"]["codex"]["project_agents_reminder"])
@@ -142,6 +144,9 @@ class LumeTests(unittest.TestCase):
         self.assertIn("digite `/hooks` na sessão interativa do Codex", text)
         self.assertIn("**Review hooks** na caixa de mensagem ou abra **Settings → Hooks**", text)
         self.assertIn("Mostre apenas o caminho da interface identificada", text)
+        self.assertIn("### Antigravity", text)
+        self.assertIn("**... → Customizations → Hooks**", text)
+        self.assertTrue(installed["clients"]["antigravity"]["project_agents_reminder"])
         self.assertTrue(text.endswith("# Projeto\n\nRegras do próprio projeto.\n"))
         self.assertNotIn(chr(0x2014), text)
 
@@ -247,7 +252,7 @@ class LumeTests(unittest.TestCase):
 
         self.assertFalse(self.invoke("install", "--session-only")["clients"]["codex"]["project_hooks_registered"])
         self.assertEqual(json.loads(target.read_text()), original)
-        codex = self.invoke("install")["clients"]["codex"]
+        codex = self.invoke("install", "--clients", "codex")["clients"]["codex"]
         self.assertTrue(codex["project_hooks_registered"])
         self.assertIsNone(codex["last_hook_observed"])
         initial_bytes = target.read_bytes()
@@ -297,7 +302,7 @@ class LumeTests(unittest.TestCase):
         target = self.project / ".codex" / "config.toml"
         target.parent.mkdir()
         target.write_text('model = "x"\n\n[projects.outro]\ntrust_level = "trusted"\n', encoding="utf-8")
-        self.invoke("install")
+        self.invoke("install", "--clients", "codex")
         config = tomllib.loads(target.read_text(encoding="utf-8"))
         self.assertEqual(config["compact_prompt"], CODEX_COMPACT_PROMPT)
         self.assertEqual(config["model"], "x")
@@ -331,7 +336,7 @@ class LumeTests(unittest.TestCase):
         original = {"permissions": {"allow": ["Bash(ls)"]}, "hooks": {"Stop": [custom, old]}}
         target.write_text(json.dumps(original), encoding="utf-8")
 
-        claude = self.invoke("install")["clients"]["claude"]
+        claude = self.invoke("install", "--clients", "claude")["clients"]["claude"]
         self.assertTrue(claude["project_hooks_registered"])
         config = json.loads(target.read_text(encoding="utf-8"))
         self.assertEqual(config["permissions"], original["permissions"])
@@ -366,11 +371,11 @@ class LumeTests(unittest.TestCase):
         target = self.project / ".codex" / "hooks.json"
         target.parent.mkdir()
         target.write_bytes(b'{"hooks": []}')
-        self.assertIn("Configuração inválida", self.invoke("install", status=1))
+        self.assertIn("Configuração inválida", self.invoke("install", "--clients", "codex", status=1))
         self.assertEqual(target.read_bytes(), b'{"hooks": []}')
 
     def test_canonical_address_conflict_and_external_change(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         topic = self.invoke("put", "topics", data=self.topic())
         self.invoke("put", "tasks", data=self.task())
         self.assertEqual(self.invoke("get", "topics", "gabinete/entradas")["id"], topic["id"])
@@ -394,7 +399,7 @@ class LumeTests(unittest.TestCase):
         self.assertEqual(self.invoke("search", "aberturas")["total"], 0)
 
     def test_capture_and_compaction_resumption_in_both_clients(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         self.invoke("put", "topics", data=self.topic())
         self.invoke("put", "tasks", data=self.task())
         for source, target in (("codex", "claude"), ("claude", "codex")):
@@ -421,7 +426,7 @@ class LumeTests(unittest.TestCase):
             self.assertEqual(self.invoke("pending")["events"], [])
 
     def test_short_commands_update_without_full_json(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         self.invoke("put", "topics", data=self.topic())
         self.invoke("put", "tasks", data=self.task())
         self.assertIn("exige", self.invoke("note", "gabinete/novo", "--body", "Sem título.", status=1))
@@ -445,14 +450,14 @@ class LumeTests(unittest.TestCase):
         self.assertEqual(self.invoke("resume")["task"]["id"], "validar-pc")
 
     def test_put_reads_json_file_in_utf8(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         entrada = self.project / "entrada.json"
         entrada.write_text(json.dumps({**self.topic(), "body": "Seta → e acentuação."}, ensure_ascii=False),
                            encoding="utf-8")
         self.assertEqual(self.invoke("put", "topics", "--file", str(entrada))["body"], "Seta → e acentuação.")
 
     def test_append_only_evidence_survives_growth_but_not_rewrite(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         log = self.project / "VERSOES.md"
         log.write_text("# Versões\n\n## Caso A\n", encoding="utf-8")
         self.invoke("note", "resultado/caso-a", "--title", "Caso A", "--kind", "observation",
@@ -467,7 +472,7 @@ class LumeTests(unittest.TestCase):
         self.assertEqual(self.invoke("get", "topics", "resultado/caso-a")["effective_state"], "revalidate")
 
     def test_compact_resume_review_all_and_audit(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         self.invoke("put", "topics", data={**self.topic(), "body": "x" * 5000})
         self.invoke("put", "tasks", data=self.task())
         compact = self.invoke("resume")
@@ -490,7 +495,7 @@ class LumeTests(unittest.TestCase):
         self.assertIn("fora de qualquer tarefa", advice)
 
     def test_progress_refuses_task_over_topic_limit(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         self.invoke("put", "topics", data=self.topic())
         self.invoke("put", "tasks", data=self.task())
         for n in range(30):
@@ -501,7 +506,7 @@ class LumeTests(unittest.TestCase):
         self.assertIn("Consolide", self.invoke("progress", "--topic", "lote/item-29", status=1))
 
     def test_compaction_cycle_preserves_and_asks_for_memory_update(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         self.invoke("put", "topics", data=self.topic())
         self.invoke("put", "tasks", data=self.task())
         self.hook("claude", "UserPromptSubmit", prompt="Decidi usar 2 RS140 na frente.")
@@ -523,7 +528,7 @@ class LumeTests(unittest.TestCase):
         self.assertNotIn("acabou de ser compactada", startup)
 
     def test_codex_compaction_returns_json_and_keeps_state(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         self.invoke("put", "topics", data=self.topic())
         self.invoke("put", "tasks", data=self.task())
         self.hook("codex", "UserPromptSubmit", prompt="Usar pressão neutra.")
@@ -542,7 +547,7 @@ class LumeTests(unittest.TestCase):
         from lume import integrations, maintenance
         from lume.storage import Storage
 
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         storage = Storage(self.project)
         original = integrations.find_client
         integrations.find_client = lambda client: f"/bin/{client}"
@@ -559,8 +564,77 @@ class LumeTests(unittest.TestCase):
         self.assertNotIn("-m", codex)
         self.assertEqual(codex[-1], "PROMPT")
         self.assertIn("--project", maintenance.lume_command(storage, "codex"))
+        self.assertIn("--project", maintenance.lume_command(storage, "antigravity"))
+        agy = maintenance.agent_command(storage, "antigravity", "PROMPT")
+        self.assertEqual(agy, ["/bin/antigravity", "--mode=accept-edits", "--sandbox", "-p", "PROMPT"])
+        self.assertNotIn("--mode=auto", agy)
         self.assertEqual(maintenance.choose_client(storage, session_client="codex"), "codex")
+        self.assertEqual(maintenance.choose_client(storage, session_client="antigravity"), "antigravity")
         self.assertEqual(maintenance.choose_client(storage, "codex", explicit="claude"), "claude")
+
+        # Comportamento B: sem agy instalado, a manutenção do Antigravity nunca gasta cota de claude/codex.
+        integrations.find_client = lambda client: None if client == "antigravity" else f"/bin/{client}"
+        with self.assertRaises(Exception) as raised:
+            maintenance.agent_command(storage, "antigravity", "PROMPT")
+        self.assertIn("Instale a CLI agy", str(raised.exception))
+        self.assertIn("--client claude", str(raised.exception))
+        auto = maintenance.maybe_auto(storage, session_client="antigravity")
+        self.assertIsNone(auto)  # auto está desligado por padrão
+        self.messy_memory()
+        self.invoke("maintain", "--enable-auto")
+        blocked = maintenance.maybe_auto(storage, session_client="antigravity")
+        self.assertFalse(blocked["started"])
+        self.assertIn("Instale a CLI agy", blocked["reason"])
+
+    def test_antigravity_maintenance_guard(self):
+        sys.path.insert(0, str(self.project / "Lume"))
+        self.addCleanup(sys.path.remove, str(self.project / "Lume"))
+        for name in [m for m in sys.modules if m == "lume" or m.startswith("lume.")]:
+            del sys.modules[name]
+        from lume import maintenance
+        from lume.storage import Storage
+
+        self.invoke("install", "--clients", "all")
+        storage = Storage(self.project)
+        script = self.project / "Lume" / "lume.py"
+
+        def decide(name, **args):
+            return maintenance.guard(storage, {"toolCall": {"name": name, "args": args}})["decision"]
+
+        lume = f'"{sys.executable}" -B "{script}" --project "{self.project}"'
+        self.assertEqual(decide("run_command", CommandLine=lume + " audit"), "auto_approve")
+        self.assertEqual(decide("run_command", CommandLine=f'python -B "{script.as_posix()}" note x --body y'),
+                         "auto_approve")
+        self.assertEqual(decide("run_command", CommandLine="python -B ../Lume/lume.py resume",
+                                Cwd=str(storage.root)), "auto_approve")
+        for line in (lume + " install --clients all", lume + " maintain --run", lume + " audit & del x",
+                     lume + " audit | more", "del README.md", "python -c print(1)",
+                     f'python -B "{script}" --project "{self.project.parent}" audit'):
+            self.assertEqual(decide("run_command", CommandLine=line), "deny", line)
+        self.assertEqual(decide("view_file", AbsolutePath=str(self.project / "README.md")), "auto_approve")
+        self.assertEqual(decide("view_file", AbsolutePath=str(self.project.parent / "fora.txt")), "deny")
+        for tool in ("write_to_file", "replace_file_content", "multi_replace_file_content"):
+            self.assertEqual(decide(tool, TargetFile=str(storage.root / "topics" / "a.md")), "deny")
+        for tool in ("search_web", "read_url_content", "browser_click", "invoke_subagent", "generate_image"):
+            self.assertEqual(decide(tool), "deny")
+        self.assertEqual(maintenance.guard(storage, {})["decision"], "deny")
+
+        # O hook só existe durante a execução e roda com memory/ como pasta de trabalho.
+        observed = self.project / "observado.json"
+        probe = ("import json, os, pathlib, sys; pathlib.Path(sys.argv[1]).write_text(json.dumps("
+                 "{'cwd': os.getcwd(), 'guard': os.path.isfile('.agents/hooks.json')}))")
+        storage.write(maintenance.STATE, json.dumps({"client": "antigravity", "log": "memory/runtime/m.log"}))
+        maintenance.work(storage, [sys.executable, "-c", probe, str(observed)])
+        seen = json.loads(observed.read_text(encoding="utf-8"))
+        self.assertEqual(Path(seen["cwd"]).resolve(), storage.root.resolve())
+        self.assertTrue(seen["guard"])
+        self.assertFalse(maintenance.guard_path(storage).exists())
+
+        process = subprocess.run(
+            [sys.executable, "-B", str(script), "--project", str(self.project), "guard"], cwd=self.project,
+            input="não é json", capture_output=True, encoding="utf-8", check=False,
+        )
+        self.assertEqual(json.loads(process.stdout)["decision"], "deny")
 
     def test_finds_client_bundled_in_vscode_extension(self):
         home = self.project / "casa"
@@ -726,7 +800,7 @@ class LumeTests(unittest.TestCase):
         self.assertFalse(any(self.project.rglob("*.onnx")), "o modelo não pode ir para o projeto")
 
     def messy_memory(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         self.invoke("put", "topics", data=self.topic())
         self.invoke("put", "tasks", data=self.task())
         for n in range(10):
@@ -798,7 +872,7 @@ class LumeTests(unittest.TestCase):
                                                           status=1))
 
     def test_traversal_and_links_are_refused(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "all")
         invalid = {**self.topic(), "id": "../fora"}
         self.assertIn("inválido", self.invoke("put", "topics", data=invalid, status=1))
         invalid = {**self.topic(), "evidence": [{"source": "Fora", "file": "../fora.txt"}]}
@@ -813,7 +887,7 @@ class LumeTests(unittest.TestCase):
 
     @unittest.skipUnless(os.name == "nt" and shutil.which("powershell.exe"), "PowerShell no Windows")
     def test_windows_hook_command_preserves_stdin_and_unicode_path(self):
-        self.invoke("install")
+        self.invoke("install", "--clients", "codex")
         config = json.loads((self.project / "memory/runtime/codex.json").read_text(encoding="utf-8"))
         command = config["hooks"]["UserPromptSubmit"][0]["hooks"][0]["command"]
         envelope = {
@@ -829,3 +903,235 @@ class LumeTests(unittest.TestCase):
         self.assertEqual(output["hookEventName"], "UserPromptSubmit")
         self.assertIn("Análise inicial", output["additionalContext"])
         self.assertEqual(self.invoke("pending")["events"][0]["text"], "Revisão automática.")
+
+    def antigravity_hook(self, event, session="agy-demo", cwd=True, **payload):
+        body = {"conversationId": session, "hookEventName": event, **payload}
+        if cwd:
+            body["cwd"] = str(self.project)
+        return self.invoke("hook", "antigravity", data=body)
+
+    def test_install_registers_antigravity_hooks_and_preserves_other_named_hooks(self):
+        target = self.project / ".agents" / "hooks.json"
+        target.parent.mkdir()
+        custom = {"PostToolUse": [{"matcher": "run_command", "hooks": [{"command": "lint"}]}]}
+        stale = {"enabled": True, "Stop": [{"type": "command", "command": "old-lume"}]}
+        target.write_text(json.dumps({"lint-checker": custom, "lume": stale}), encoding="utf-8")
+
+        session_only = self.invoke("install", "--session-only")["clients"]["antigravity"]
+        self.assertTrue(session_only["configuration_generated"])
+        self.assertFalse(session_only["project_hooks_registered"])
+
+        sys.path.insert(0, str(self.project / "Lume"))
+        self.addCleanup(sys.path.remove, str(self.project / "Lume"))
+        for name in [m for m in sys.modules if m == "lume" or m.startswith("lume.")]:
+            del sys.modules[name]
+        from lume import integrations
+        from lume.storage import Storage
+
+        with self.assertRaises(Exception) as raised:
+            integrations.launch_arguments(Storage(self.project), "antigravity")
+        self.assertIn(".agents/hooks.json", str(raised.exception))
+
+        antigravity = self.invoke("install", "--clients", "antigravity")["clients"]["antigravity"]
+        self.assertTrue(antigravity["project_hooks_registered"])
+        config = json.loads(target.read_text(encoding="utf-8"))
+        self.assertEqual(config["lint-checker"], custom)
+        lume_cfg = config["lume"]
+        self.assertTrue(lume_cfg["enabled"])
+        self.assertEqual(set(lume_cfg), {"enabled", "SessionStart", "PreInvocation", "PostToolUse", "Stop"})
+        for flat_event in ("SessionStart", "PreInvocation", "Stop"):
+            self.assertEqual(len(lume_cfg[flat_event]), 1)
+            self.assertNotIn("hooks", lume_cfg[flat_event][0])
+            self.assertTrue(lume_cfg[flat_event][0]["command"])
+        self.assertEqual(lume_cfg["PostToolUse"][0]["matcher"], "run_command")
+        self.assertEqual(integrations.launch_arguments(Storage(self.project), "antigravity"), [])
+
+        installed_bytes = target.read_bytes()
+        self.invoke("install")
+        self.assertEqual(target.read_bytes(), installed_bytes)
+
+        if os.name == "nt":
+            # O Antigravity executa o comando via cmd /c a partir da pasta que contém hooks.json (.agents/).
+            command = lume_cfg["PreInvocation"][0]["command"]
+            envelope = {
+                "cwd": str(self.project),
+                "conversationId": "cmd-c",
+                "hookEventName": "PreInvocation",
+                "invocationNum": 0,
+                "initialNumSteps": 1,
+                "lastUserInput": "Teste pelo cmd.",
+            }
+            process = subprocess.run(
+                ["cmd.exe", "/c", command],
+                input=json.dumps(envelope), capture_output=True, encoding="utf-8", cwd=target.parent,
+                env=self.environment, check=False,
+            )
+            self.assertEqual(process.returncode, 0, process.stderr)
+            injected = json.loads(process.stdout)["injectSteps"][0]["systemMessage"]["systemMessage"]
+            self.assertIn("Análise inicial", injected)
+
+        target.write_bytes(b'{"lume": []}')
+        self.assertIn("Configuração inválida", self.invoke("install", status=1))
+
+    def test_antigravity_hooks_deduplicate_invocations_and_share_memory(self):
+        self.invoke("install", "--clients", "all")
+        self.invoke("put", "topics", data=self.topic())
+        self.invoke("put", "tasks", data=self.task())
+
+        # SessionStart sem cwd explícito, usando workspacePaths.
+        started = self.antigravity_hook("SessionStart", cwd=False, workspacePaths=[str(self.project)])
+        startup_msg = started["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("Lume ativo", startup_msg)
+        self.assertIn("Inspecionar as aberturas traseiras", startup_msg)
+
+        # Turno 1: envelope <USER_REQUEST> é limpo; segunda chamada ao modelo após ferramenta não duplica.
+        wrapped = (
+            "<USER_REQUEST>\nPreserve as aberturas. token=segredo-teste\n</USER_REQUEST>\n"
+            "<ADDITIONAL_METADATA>\nThe current local time is: 2026-11-29.\n</ADDITIONAL_METADATA>"
+        )
+        first_pass = self.antigravity_hook(
+            "PreInvocation", invocationNum=0, initialNumSteps=2, lastUserInput=wrapped,
+        )
+        notice = first_pass["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("Lume em segundo plano", notice)
+        self.assertEqual(self.invoke("pending")["total"], 1)
+        recorded_text = self.invoke("pending")["events"][0]["text"]
+        self.assertIn("Preserve as aberturas.", recorded_text)
+        self.assertNotIn("USER_REQUEST", recorded_text)
+        self.assertNotIn("ADDITIONAL_METADATA", recorded_text)
+        self.assertNotIn("segredo-teste", recorded_text)
+
+        # Chamada repetida de PreInvocation no mesmo turno (após ferramenta) retorna {} sem duplicar.
+        second_pass = self.antigravity_hook(
+            "PreInvocation", invocationNum=1, initialNumSteps=2, lastUserInput=wrapped,
+        )
+        self.assertEqual(second_pass, {})
+        self.assertEqual(self.invoke("pending")["total"], 1)
+
+        # PostToolUse ignora o próprio lume.py e registra falha de outros comandos.
+        self.assertEqual(self.antigravity_hook(
+            "PostToolUse", toolCall={"id": "1", "name": "run_command",
+                                     "args": {"CommandLine": "python -B Lume/lume.py resume"}},
+        ), {})
+        self.assertEqual(self.invoke("pending")["total"], 1)
+        self.assertEqual(self.antigravity_hook(
+            "PostToolUse", toolCall={"id": "2", "name": "run_command",
+                                     "args": {"CommandLine": "python -m unittest"}},
+            error="exit status 1",
+        ), {})
+        self.assertEqual(self.invoke("pending")["total"], 2)
+
+        # Stop com tarefa em segundo plano (em protojson fullyIdle=false é omitido) não duplica na retomada,
+        # mas aceita um novo pedido real do usuário mesmo quando invocationNum é cumulativo (> 0).
+        self.assertEqual(self.antigravity_hook("Stop"), {"decision": "allow"})
+        self.assertEqual(self.antigravity_hook(
+            "PreInvocation", invocationNum=4, initialNumSteps=6, lastUserInput=wrapped,
+        ), {})
+        self.assertEqual(self.invoke("pending")["total"], 2)
+        new_msg_after_bg = self.antigravity_hook(
+            "PreInvocation", invocationNum=5, initialNumSteps=7, lastUserInput="Novo pedido com contador cumulativo.",
+        )
+        self.assertIn("Lume em segundo plano", new_msg_after_bg["injectSteps"][0]["systemMessage"]["systemMessage"])
+        self.assertEqual(self.invoke("pending")["total"], 3)
+
+        # Stop final (fullyIdle=True) retorna decision obrigatória, inclusive durante manutenção.
+        self.assertEqual(self.antigravity_hook("Stop", executionNum=0, continuationActive=False, fullyIdle=True),
+                         {"decision": "allow"})
+        maint_stop = subprocess.run(
+            [sys.executable, "-B", str(self.script), "hook", "antigravity"],
+            cwd=self.project, encoding="utf-8", capture_output=True, check=False,
+            env={**self.environment, "LUME_MAINTENANCE": "1"},
+            input=json.dumps({"cwd": str(self.project), "conversationId": "agy-demo", "hookEventName": "Stop"}),
+        )
+        self.assertEqual(json.loads(maint_stop.stdout), {"decision": "allow"})
+
+        # Dois turnos seguidos com o mesmo texto ("ok") após Stop(fullyIdle=True) são registrados separadamente.
+        self.antigravity_hook("PreInvocation", invocationNum=6, initialNumSteps=8, lastUserInput="ok")
+        self.antigravity_hook("Stop", fullyIdle=True)
+        self.antigravity_hook("PreInvocation", invocationNum=7, initialNumSteps=12, lastUserInput="ok")
+        self.antigravity_hook("Stop", fullyIdle=True)
+        self.assertEqual(self.invoke("pending")["total"], 5)
+
+        # Redução de initialNumSteps sinaliza compactação e salva pre-compact.json.
+        after_compact = self.antigravity_hook(
+            "PreInvocation", invocationNum=0, initialNumSteps=3, lastUserInput="Continuar após compactar.",
+        )
+        compact_msg = after_compact["injectSteps"][0]["systemMessage"]["systemMessage"]
+        self.assertIn("acabou de ser compactada", compact_msg)
+        self.assertTrue((self.project / "memory/runtime/pre-compact.json").is_file())
+
+        # Outro cliente (Claude ou Codex) enxerga normalmente o que veio do Antigravity.
+        claude_start = self.hook("claude", "SessionStart", source="startup")
+        claude_ctx = claude_start["hookSpecificOutput"]["additionalContext"]
+        self.assertIn("Continuar após compactar.", claude_ctx)
+        self.assertIn("exit 1", claude_ctx)
+
+    def test_finds_agy_in_standard_user_bin(self):
+        home = self.project / "casa"
+        name = "agy.exe" if os.name == "nt" else "agy"
+        binary = home / "AppData/Local/agy/bin" / name
+        binary.parent.mkdir(parents=True)
+        binary.write_bytes(b"")
+        self.invoke("install")
+        env = {
+            "USERPROFILE": str(home), "HOME": str(home),
+            "LOCALAPPDATA": str(home / "AppData/Local"),
+            "PATH": str(Path(sys.executable).parent),
+        }
+        status = self.invoke_env("status", env=env)
+        self.assertEqual(Path(status["antigravity"]["executable"]), binary)
+        self.assertTrue(status["antigravity"]["available"])
+
+    def test_no_long_em_dash_in_repository_files(self):
+        for path in (self.project / "Lume").rglob("*"):
+            if path.is_file() and path.suffix in {".py", ".md"}:
+                self.assertNotIn(chr(0x2014), path.read_text(encoding="utf-8"), str(path))
+
+    def test_install_asks_for_clients_and_installs_only_selected_subset(self):
+        before = self.snapshot()
+        first = self.invoke("install")
+        self.assertFalse(first["installed"])
+        self.assertIsNone(first["selected_clients"])
+        ask = first["client_selection"]
+        self.assertIn("Claude Code", ask["ask_user"])
+        self.assertIn("ChatGPT / Codex", ask["ask_user"])
+        self.assertIn("Gemini no Antigravity", ask["ask_user"])
+        self.assertEqual(ask["options"], ["claude", "codex", "antigravity", "all"])
+        # Nada fora de memory/ é tocado antes de o usuário escolher os clientes.
+        self.assertEqual(before, self.snapshot())
+
+        chosen = self.invoke("install", "--clients", "cloud, gemini")
+        self.assertTrue(chosen["installed"])
+        self.assertEqual(chosen["selected_clients"], ["claude", "antigravity"])
+        self.assertEqual(chosen["pending"], {})
+        self.assertTrue((self.project / ".claude/settings.local.json").is_file())
+        self.assertTrue((self.project / ".agents/hooks.json").is_file())
+        self.assertFalse((self.project / ".codex").exists())
+        agents_text = (self.project / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("### Antigravity", agents_text)
+        self.assertNotIn("check-hooks", agents_text)
+
+        # Reinstalar sem --clients reaproveita os clientes salvos no projeto sem perguntar de novo.
+        reinstalled = self.invoke("install")
+        self.assertTrue(reinstalled["installed"])
+        self.assertEqual(reinstalled["selected_clients"], ["claude", "antigravity"])
+        self.assertFalse((self.project / ".codex").exists())
+
+        # Trocar apenas para Claude remove .agents/ e o AGENTS.md gerado pelo Lume.
+        only_claude = self.invoke("install", "--clients", "claude")
+        self.assertEqual(only_claude["selected_clients"], ["claude"])
+        self.assertTrue((self.project / ".claude/settings.local.json").is_file())
+        self.assertFalse((self.project / ".agents").exists())
+        self.assertFalse((self.project / "AGENTS.md").exists())
+
+        # Trocar apenas para ChatGPT/Codex remove .claude/ e grava só .codex/ + bloco Codex em AGENTS.md.
+        only_codex = self.invoke("install", "--clients", "chatgpt")
+        self.assertEqual(only_codex["selected_clients"], ["codex"])
+        self.assertFalse((self.project / ".claude").exists())
+        self.assertTrue((self.project / ".codex/hooks.json").is_file())
+        self.assertTrue((self.project / ".codex/config.toml").is_file())
+        codex_agents = (self.project / "AGENTS.md").read_text(encoding="utf-8")
+        self.assertIn("check-hooks", codex_agents)
+        self.assertNotIn("### Antigravity", codex_agents)
+
+        self.assertIn("Cliente inválido", self.invoke("install", "--clients", "invalido", status=1))

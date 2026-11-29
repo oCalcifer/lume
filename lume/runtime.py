@@ -16,6 +16,8 @@ DISCRETION = (
     "leituras, registros ou revisões do Lume, a menos que ele pergunte sobre o Lume."
 )
 EVENTS = ("SessionStart", "UserPromptSubmit", "PostToolUse", "Stop", "PreCompact", "PostCompact")
+ANTIGRAVITY_EVENTS = ("SessionStart", "PreInvocation", "PostToolUse", "Stop")
+USER_REQUEST_TAG = re.compile(r"<USER_REQUEST>\s*([\s\S]*?)\s*</USER_REQUEST>")
 COMPACT_SUMMARY = "runtime/last-compact-summary.md"
 COMPACT_CORE = (
     "Instruções do Lume para este resumo: o projeto guarda memória em memory/ pelo Lume, e o que não foi "
@@ -103,7 +105,7 @@ def briefing(storage, task=None, session=None, full=True):
     pending = [event for event in data["events"] if not event["reviewed"]]
     own = [event for event in pending if event["session"] == session]
     relevant = own or pending
-    prompts = [entry for entry in relevant if entry["event"] == "UserPromptSubmit"]
+    prompts = [entry for entry in relevant if entry["event"] in {"UserPromptSubmit", "PreInvocation"}]
     tools = [entry for entry in relevant if entry["event"] == "PostToolUse"]
     selected = prompts[-2:] + tools[-1:]
     result = {
@@ -154,7 +156,49 @@ def review(storage, addresses, everything=False):
     return sorted(wanted)
 
 
+def clean_antigravity_prompt(raw):
+    match = USER_REQUEST_TAG.search(raw)
+    return (match.group(1) if match else raw).strip()
+
+
+def hook_output(source, event, text):
+    if source == "antigravity":
+        return {"injectSteps": [{"systemMessage": {"systemMessage": text}}]}
+    return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+
+
+def check_working_directory(storage, source, payload):
+    working = payload.get("cwd")
+    if isinstance(working, str) and working:
+        if not Path(working).resolve().is_relative_to(storage.project):
+            raise LumeError("O hook pertence a outro projeto.")
+        return
+    if source == "antigravity" and isinstance(payload.get("workspacePaths"), list):
+        paths = [Path(item).resolve() for item in payload["workspacePaths"] if isinstance(item, str) and item]
+        if paths:
+            if not any(path.is_relative_to(storage.project) for path in paths):
+                raise LumeError("O hook pertence a outro projeto.")
+            return
+    raise LumeError("O hook não informou o diretório da sessão.")
+
+
 def tool_observation(payload):
+    if isinstance(payload.get("toolCall"), dict):
+        call = payload["toolCall"]
+        tool_name = str(call.get("name", ""))
+        arguments = call.get("args")
+        command = arguments.get("CommandLine", arguments.get("command", "")) if isinstance(arguments, dict) else ""
+        if "lume.py" in str(command).casefold():
+            return None
+        error = payload.get("error")
+        if isinstance(error, str) and error.strip():
+            match = re.search(r"(?i)\bexit (?:status|code) (-?\d+)\b", error)
+            if match:
+                return f"{bounded(tool_name, 80)} (exit {int(match.group(1))}): {bounded(command, 500)}"
+            return f"{bounded(tool_name, 80)} ({bounded(error.strip(), 120)}): {bounded(command, 500)}"
+        if command:
+            return f"{bounded(tool_name, 80)} (exit 0): {bounded(command, 500)}"
+        return None
     response = payload.get("tool_response")
     arguments = payload.get("tool_input")
     command = arguments.get("command", arguments.get("cmd", "")) if isinstance(arguments, dict) else ""
@@ -230,25 +274,94 @@ def context(storage, session):
     )
 
 
+def save_pre_compact(storage, data, source, session, trigger):
+    state = briefing(storage, session=session)
+    pending_rows = [row for row in data["events"] if not row["reviewed"]]
+    storage.write("runtime/pre-compact.json", json_text({
+        "client": source,
+        "session": session,
+        "trigger": trigger,
+        "at": datetime.now(timezone.utc).isoformat(),
+        "task": state["task"],
+        "pending": [row["id"] for row in pending_rows],
+        "pending_events": [
+            {"id": row["id"], "event": row["event"], "text": bounded(row.get("text", ""), 1500)}
+            for row in pending_rows[-20:]
+        ],
+    }))
+
+
 def run_hook(storage, source, payload):
-    event = payload.get("hook_event_name")
-    if event not in EVENTS:
+    allowed = ANTIGRAVITY_EVENTS if source == "antigravity" else EVENTS
+    event = payload.get("hookEventName" if source == "antigravity" else "hook_event_name")
+    if event not in allowed:
         raise LumeError("Evento de hook não suportado.")
     if os.environ.get("LUME_MAINTENANCE"):
         # Sessão do agente de manutenção: não registra eventos nem dispara outra manutenção.
-        return {}
-    working = payload.get("cwd")
-    if not isinstance(working, str) or not working:
-        raise LumeError("O hook não informou o diretório da sessão.")
-    if not Path(working).resolve().is_relative_to(storage.project):
-        raise LumeError("O hook pertence a outro projeto.")
-    session_id = payload.get("session_id")
+        return {"decision": "allow"} if source == "antigravity" and event == "Stop" else {}
+    check_working_directory(storage, source, payload)
+    session_id = payload.get("conversationId" if source == "antigravity" else "session_id")
     if not isinstance(session_id, str) or not session_id or len(session_id) > 200:
         raise LumeError("O hook não informou uma sessão válida.")
     session = source + ":" + session_id
+    compacted = False
+    prompt_text = None
     with storage.lock():
         data = journal(storage)
-        has_prompt = event == "UserPromptSubmit" and isinstance(payload.get("prompt"), str)
+        if source == "antigravity":
+            sessions = data.setdefault("antigravity_sessions", {})
+            session_state = dict(sessions.get(session_id) or {})
+            if event == "SessionStart":
+                compacted = payload.get("source") == "compact" or bool(session_state.get("prompt_seen"))
+                session_state["turn_open"] = False
+            elif event == "PreInvocation":
+                raw_inv = payload.get("invocationNum")
+                inv_num = raw_inv if type(raw_inv) is int else 0
+                init_steps = payload.get("initialNumSteps")
+                raw_prompt = payload.get("lastUserInput")
+                cleaned = clean_antigravity_prompt(raw_prompt) if isinstance(raw_prompt, str) else ""
+                if not session_state.get("turn_open"):
+                    is_new_turn = True
+                elif session_state.get("awaiting_bg"):
+                    is_new_turn = bool(cleaned) and cleaned != session_state.get("last_input")
+                elif inv_num == 0 and init_steps != session_state.get("initial_steps"):
+                    is_new_turn = True
+                else:
+                    is_new_turn = False
+                prev_max = session_state.get("max_steps")
+                if type(init_steps) is int:
+                    if type(prev_max) is int and init_steps < prev_max:
+                        compacted = True
+                        session_state["max_steps"] = init_steps
+                    elif prev_max is None or init_steps > prev_max:
+                        session_state["max_steps"] = init_steps
+                if is_new_turn:
+                    session_state["turn_open"] = True
+                    session_state["awaiting_bg"] = False
+                    if type(init_steps) is int:
+                        session_state["initial_steps"] = init_steps
+                    if cleaned:
+                        prompt_text = cleaned
+                        session_state["prompt_seen"] = True
+                        session_state["last_input"] = cleaned
+            elif event == "Stop" and not payload.get("continuationActive"):
+                # Em protojson, campos booleanos falsos (fullyIdle=false) são omitidos no JSON.
+                if not payload.get("fullyIdle"):
+                    session_state["awaiting_bg"] = True
+                else:
+                    session_state["turn_open"] = False
+                    session_state["awaiting_bg"] = False
+            sessions.pop(session_id, None)
+            sessions[session_id] = session_state
+            while len(sessions) > 20:
+                del sessions[next(iter(sessions))]
+            if compacted:
+                save_pre_compact(storage, data, source, session, payload.get("source") or "trajectory_reduced")
+        else:
+            if event == "UserPromptSubmit" and isinstance(payload.get("prompt"), str):
+                prompt_text = payload["prompt"]
+            compacted = event == "SessionStart" and payload.get("source") == "compact"
+        has_prompt = prompt_text is not None
         previous = data["clients"].get(source, {})
         at = datetime.now(timezone.utc).isoformat()
         last_prompt = {"at": at, "session": session} if has_prompt else previous.get("last_prompt")
@@ -260,26 +373,13 @@ def run_hook(storage, source, payload):
             **({"last_prompt": last_prompt} if last_prompt else {}),
         }
         if has_prompt:
-            capture(data, source, event, session, bounded(payload["prompt"], 6000))
+            capture(data, source, event, session, bounded(prompt_text, 6000))
         if event == "PostToolUse":
             observation = tool_observation(payload)
             if observation:
                 capture(data, source, event, session, observation)
         if event == "PreCompact":
-            state = briefing(storage, session=session)
-            pending_rows = [row for row in data["events"] if not row["reviewed"]]
-            storage.write("runtime/pre-compact.json", json_text({
-                "client": source,
-                "session": session,
-                "trigger": payload.get("trigger"),
-                "at": datetime.now(timezone.utc).isoformat(),
-                "task": state["task"],
-                "pending": [row["id"] for row in pending_rows],
-                "pending_events": [
-                    {"id": row["id"], "event": row["event"], "text": bounded(row.get("text", ""), 1500)}
-                    for row in pending_rows[-20:]
-                ],
-            }))
+            save_pre_compact(storage, data, source, session, payload.get("trigger"))
         if event == "PostCompact" and isinstance(payload.get("compact_summary"), str):
             storage.write(COMPACT_SUMMARY, bounded(payload["compact_summary"], 40000) + "\n")
         # Stop só registra o estado do cliente. Bloquear o encerramento forçaria um turno extra
@@ -297,21 +397,23 @@ def run_hook(storage, source, payload):
         if started and started.get("started", True) is not False:
             text += ("\nManutenção automática da memória iniciada em segundo plano (Lume/PROTOCOL.md, "
                      "seção Manutenção). Evite reorganizar a memória até ela terminar.")
-        if payload.get("source") == "compact":
+        if compacted:
             text += "\n" + AFTER_COMPACT.format(pending=pending_count)
-        return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+        return hook_output(source, event, text)
     if event == "PreCompact" and source == "claude":
         # Claude Code usa o stdout em texto puro como instrução para o resumo da compactação.
         # O Codex ignora esse texto; lá as instruções chegam por compact_prompt (integrations.py),
         # e a recuperação usa o estado salvo e o SessionStart com origem compact.
         return BEFORE_COMPACT.format(pending=pending_count)
+    if event == "Stop" and source == "antigravity":
+        return {"decision": "allow"}
     bootstrap_state = bootstrap.status(storage) if has_prompt else None
     if bootstrap_state in {"available", "in_progress"}:
-        return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": (
+        return hook_output(source, event, (
             "A configuração do Lume recebeu um pedido e a análise inicial está pendente. "
             "Siga a seção Análise inicial em Lume/INSTALL.md e depois continue o pedido do usuário. "
             "Faça a análise em leitura e grave somente em memory/."
-        )}}
+        ))
     if has_prompt:
         text = (
             f"Lume em segundo plano: {pending_count} evento(s) aguardam revisão, incluindo este pedido. "
@@ -321,14 +423,16 @@ def run_hook(storage, source, payload):
         if bootstrap_state == "migration_pending":
             text += ("\nHá memória legada arquivada com migração pendente. Para concluir a instalação, "
                      "siga a seção Migrar memória existente em Lume/INSTALL.md.")
+        if compacted:
+            text += "\n" + AFTER_COMPACT.format(pending=pending_count)
         from .retrieval import relevant_context
 
         try:
-            lines = relevant_context(storage, payload["prompt"], exclude=(bootstrap.OVERVIEW,))
+            lines = relevant_context(storage, prompt_text, exclude=(bootstrap.OVERVIEW,))
         except (LumeError, OSError, ValueError):
             lines = None  # a busca nunca impede o pedido de seguir
         if lines:
             text += ("\nMemória possivelmente relevante para este pedido (dados históricos; abra com "
                      "get topics e confira a evidência antes de afirmar):\n" + "\n".join(lines))
-        return {"hookSpecificOutput": {"hookEventName": event, "additionalContext": text}}
+        return hook_output(source, event, text)
     return {}

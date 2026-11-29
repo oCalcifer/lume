@@ -75,7 +75,10 @@ def info():
 
 def installed():
     data = info()
-    return bool(data) and Path(data.get("python", "")).is_file()
+    try:
+        return bool(data) and Path(data.get("python", "")).is_file()
+    except OSError:
+        return False
 
 
 def venv_python():
@@ -92,7 +95,10 @@ def run(command, **options):
 
 
 def folder_size(path):
-    return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) if path.exists() else 0
+    try:
+        return sum(f.stat().st_size for f in path.rglob("*") if f.is_file()) if path.exists() else 0
+    except OSError:
+        return 0
 
 
 def install():
@@ -178,16 +184,19 @@ def start():
     """Inicia o servidor em segundo plano, se instalado e ainda não iniciado. Não espera carregar."""
     if not installed() or alive():
         return False
-    marker = home() / "server.starting"
-    if marker.exists() and time.time() - marker.stat().st_mtime < STARTING_GRACE:
+    try:
+        marker = home() / "server.starting"
+        if marker.exists() and time.time() - marker.stat().st_mtime < STARTING_GRACE:
+            return False
+        marker.write_text(str(time.time()), encoding="utf-8")
+        # O servidor roda na pasta compartilhada (não prende nenhum projeto aberto) e sem janela.
+        subprocess.Popen([hidden_python(info()["python"]), str(SERVER_SCRIPT), "--serve"], cwd=home(),
+                         **background_flags(),
+                         env={**os.environ, "LUME_HOME": str(home())}, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+        return True
+    except OSError:
         return False
-    marker.write_text(str(time.time()), encoding="utf-8")
-    # O servidor roda na pasta compartilhada (não prende nenhum projeto aberto) e sem janela.
-    subprocess.Popen([hidden_python(info()["python"]), str(SERVER_SCRIPT), "--serve"], cwd=home(),
-                     **background_flags(),
-                     env={**os.environ, "LUME_HOME": str(home())}, stdin=subprocess.DEVNULL,
-                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
-    return True
 
 
 def hidden_python(python):

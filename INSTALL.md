@@ -1,34 +1,34 @@
 # Instalar o Lume em um projeto
 
-Ao receber o pedido **“implemente o Lume neste projeto”**, leia este arquivo e execute os passos abaixo, tanto no Claude Code quanto no Codex. Confirme que `Lume/` está na raiz do projeto e que o Python é 3.11 ou posterior. Um pedido explícito de instalação é suficiente para começar a gerar os arquivos mesmo que ainda não existam hooks confiáveis no projeto.
+Ao receber o pedido **“implemente o Lume neste projeto”** (com ou sem o link do repositório), leia este arquivo e execute os passos abaixo, no Claude Code, no Codex ou no Antigravity. Se `Lume/` ainda não estiver na raiz do projeto, baixe o repositório em `Lume/` (`git clone https://github.com/oCalcifer/lume.git Lume`). Confirme que o Python é 3.11 ou posterior. Um pedido explícito de instalação é suficiente para começar a gerar os arquivos mesmo que ainda não existam hooks confiáveis no projeto.
 
 1. Na raiz do projeto, execute `python -B Lume/lume.py install`.
-   - Se a busca por sentido já estiver instalada nesta máquina, o Lume passa a usá-la sozinho.
-   - Se a máquina já recusou antes (`none`), o Lume não pergunta de novo.
-   - Senão, a pergunta é feita uma única vez por máquina, com duas opções: `none` (só busca por palavra) ou `embeddinggemma` (busca por sentido com o EmbeddingGemma, uns 1,4 GB). Num terminal, o `install` pergunta direto. Executado por um agente, ele devolve `semantic.ask_user` e `semantic.options`: faça a pergunta ao usuário e execute `python -B Lume/lume.py install --semantic RESPOSTA`. A decisão fica em `~/.lume/choice.json` e vale para os próximos projetos.
+   - **Escolha dos clientes/modelos (uma vez por projeto):** na primeira instalação no projeto, o Lume pergunta para quais clientes ativar o suporte, podendo incluir um, dois ou todos: `claude` (**Claude Code**), `codex` (**ChatGPT / Codex**), `antigravity` (**Gemini no Antigravity**) ou `all` (todos). Num terminal interativo, o `install` pergunta direto. Executado por um agente sem `--clients`, ele não grava nada fora de `memory/` e devolve `client_selection.ask_user`: pergunte ao usuário (junto com a pergunta de `semantic.ask_user`, se também vier) numa única mensagem e depois execute `python -B Lume/lume.py install --clients ESCOLHA [--semantic RESPOSTA]`. Os clientes escolhidos ficam salvos em `memory/config.json` (`clients`); para adicionar ou remover clientes depois, rode `install --clients ...` novamente.
+   - **Busca por sentido (uma vez por máquina):** se já estiver instalada nesta máquina, o Lume passa a usá-la sozinho; se a máquina já recusou antes (`none`), não pergunta de novo; senão devolve `semantic.ask_user` com duas opções: `none` (só busca por palavra) ou `embeddinggemma` (busca por sentido com o EmbeddingGemma, uns 1,4 GB). A decisão fica em `~/.lume/choice.json` e vale para os próximos projetos.
 2. Se `migration` listar lotes com `state: pending`, siga **Migrar memória existente**. Execute `python -B Lume/lume.py validate`. Na primeira instalação, siga **Análise inicial**.
 3. Use `pending` como diagnóstico do perfil que executou o instalador. No Codex, siga os critérios de **Lembrete no AGENTS.md** para decidir se cabe avisar sobre aprovação. Se a sessão já recebeu contexto do Lume, use essa evidência de funcionamento. Se `pending` estiver vazio, a aprovação foi confirmada para o perfil consultado pelo instalador.
 
-A confiança é pedida pelo próprio cliente, não pelo Lume. No Claude Code, basta aceitar a confiança do workspace ao abrir o projeto, se ela for solicitada. No Codex, a confiança no projeto e a aprovação dos hooks são decisões separadas, e hooks novos ou alterados ficam `untrusted` ou `modified` até o usuário aprová-los. Como hooks não aprovados não rodam, o lembrete vem do `AGENTS.md`, que o Codex lê sempre (veja **Lembrete no AGENTS.md**).
+A confiança é pedida pelo próprio cliente, não pelo Lume. No Claude Code e no Antigravity, basta aceitar a confiança do workspace ao abrir o projeto, se ela for solicitada (no Antigravity, os hooks ficam visíveis em **Customizations → Hooks** no App/IDE ou em `/hooks` na CLI `agy`). No Codex, a confiança no projeto e a aprovação dos hooks são decisões separadas, e hooks novos ou alterados ficam `untrusted` ou `modified` até o usuário aprová-los. Como hooks não aprovados ou desativados não rodam, o lembrete vem do `AGENTS.md`, que o Codex e o Antigravity leem sempre (veja **Lembrete no AGENTS.md**).
 
-Reexecutar `install` regenera os hooks dos dois clientes. Se o caminho do projeto ou do Python mudou, execute-o antes de abrir o cliente. A memória persistente fica em `memory/topics/` e `memory/tasks/`. O instalador registra a configuração gerada e os eventos locais em `memory/runtime/`. As regras de exclusão do Git são criadas dentro de `memory/`.
+Reexecutar `install` regenera os hooks dos clientes configurados neste projeto (salvos em `memory/config.json`). Para alterar a lista de clientes, passe `--clients` novamente: os desmarcados têm os hooks do Lume removidos sem apagar configurações próprias do usuário. Se o caminho do projeto ou do Python mudou, execute `install` antes de abrir o cliente. A memória persistente fica em `memory/topics/` e `memory/tasks/`. O instalador registra a configuração gerada e os eventos locais em `memory/runtime/`. As regras de exclusão do Git são criadas dentro de `memory/`.
 
 ## Onde os hooks ficam
 
-O `install` registra os hooks nos arquivos que cada cliente lê sozinho ao abrir o projeto, sem lançador nem instrução manual:
+O `install` registra os hooks apenas para os clientes escolhidos no projeto, nos arquivos que cada cliente lê sozinho ao abrir a pasta, sem lançador nem instrução manual:
 
 | Cliente | Arquivo | O que o Lume grava |
 |---|---|---|
 | Claude Code | `.claude/settings.local.json` | os hooks dos seis eventos |
 | Codex | `.codex/hooks.json` | os hooks dos seis eventos |
 | Codex | `.codex/config.toml` | o texto do resumo da compactação (`compact_prompt`) |
-| Codex | `AGENTS.md` | o lembrete de conferir e aprovar os hooks |
+| Antigravity | `.agents/hooks.json` | o grupo `lume` (`SessionStart`, `PreInvocation`, `PostToolUse` e `Stop`) |
+| Codex e Antigravity | `AGENTS.md` | o lembrete de conferir os hooks e recuperar o contexto |
 
 - **O que é preservado:** as demais configurações e hooks desses arquivos. Uma versão anterior dos hooks do Lume (outro Python, outro caminho, ou feita à mão) é trocada, não duplicada.
 - **Texto do resumo:** fica no topo de `.codex/config.toml`, entre as marcas `# >>> Lume` e `# <<< Lume`, com o pedido padrão do Codex mais as instruções do Lume sobre o que preservar. Se o arquivo já define `compact_prompt` ou `experimental_compact_prompt_file` fora desse bloco, o Lume não mexe.
 - **Mudou o caminho do projeto ou do Python:** execute `install` de novo.
-- **Conferência:** `status` mostra `project_hooks_registered` em cada cliente, `codex.project_compact_prompt` (`lume`, `other` ou `absent`) e `codex.project_agents_reminder`. Mostra também o último evento e, em `last_prompt`, a sessão e o horário do último pedido registrado.
-- **Só pelo lançador:** com `install --session-only`, o Lume grava apenas em `memory/` e os hooks valem só nas sessões abertas por `run`.
+- **Conferência:** `status` mostra `project_hooks_registered` em cada cliente, `codex.project_compact_prompt` (`lume`, `other` ou `absent`) e `project_agents_reminder` no Codex e no Antigravity. Mostra também o último evento e, em `last_prompt`, a sessão e o horário do último pedido registrado.
+- **Só pelo lançador:** com `install --session-only`, o Lume grava apenas em `memory/` e os hooks valem só nas sessões abertas por `run` no Claude Code e no Codex (o Antigravity lê hooks exclusivamente de `.agents/hooks.json`).
 
 ## Lembrete no AGENTS.md
 
@@ -38,7 +38,7 @@ O `install` mantém um bloco entre as marcas `<!-- >>> Lume` e `<!-- <<< Lume --
 - **Sem contexto injetado na primeira mensagem:** o agente roda `python -B Lume/lume.py check-hooks`. O comando abre um processo separado e mostra o perfil consultado em `codex_user_config`. A extensão do VS Code pode usar um perfil diferente do terminal restrito.
 - **Aprovação confirmada:** o agente segue sem aviso quando a consulta retorna `ready: true` para o perfil confirmado da sessão ativa.
 - **Demais resultados:** o agente avisa na primeira resposta que o contexto automático do Lume não chegou. Se a interface ativa pedir aprovação ou a consulta ao mesmo perfil indicar `untrusted`, `modified` ou falta de confiança no projeto, o agente informa que a aprovação está pendente. Em caso de erro, perfil diferente ou incerto, ou hooks `missing` ou `disabled`, ele informa o motivo pelo qual não pôde confirmar a aprovação.
-- **Revisão dos hooks:** o aviso informa o caminho da interface em uso. Na extensão do VS Code, é **engrenagem → Codex settings → Hooks → projeto atual**. Na CLI, é `/hooks` dentro da sessão do Codex. No app desktop, é **Review hooks** ou **Settings → Hooks**.
+- **Revisão dos hooks:** o aviso informa o caminho da interface em uso. No Codex: extensão do VS Code (**engrenagem → Codex settings → Hooks → projeto atual**), CLI (`/hooks` dentro da sessão) ou app desktop (**Review hooks** ou **Settings → Hooks**). No Antigravity: App ou IDE (**... → Customizations → Hooks** no painel do agente, além de abrir nova conversa se o Lume acabou de ser instalado) ou CLI `agy` (`/hooks` e confiança da pasta).
 - **Recuperação manual:** sempre que faltar contexto automático, o agente atende em modo manual, sem esperar resposta (`resume`, `note` e `progress`, conforme `Lume/PROTOCOL.md`).
 
 ## Busca por sentido (opcional, uma vez por máquina)
@@ -72,11 +72,12 @@ No terminal na raiz do projeto:
 ```powershell
 python -B Lume/lume.py run codex
 python -B Lume/lume.py run claude
+python -B Lume/lume.py run antigravity
 ```
 
-Com os hooks registrados no projeto, o lançador não os repete. Com `install --session-only`, ele passa a configuração por sessão. No Codex CLI, abra `/hooks` e revise os hooks do Lume quando solicitado. O cliente gerencia essa decisão de confiança na própria configuração. No Claude Code, siga o fluxo nativo de confiança do workspace. Os requisitos do cliente continuam valendo.
+Com os hooks registrados no projeto, o lançador não os repete. Com `install --session-only`, ele passa a configuração por sessão no Claude Code e no Codex (o Antigravity exige `install` completo no projeto e a CLI `agy` instalada para abrir pelo terminal; no App ou na IDE do Antigravity, basta abrir o projeto normalmente). No Codex CLI, abra `/hooks` e revise os hooks do Lume quando solicitado. O cliente gerencia essa decisão de confiança na própria configuração. No Claude Code e no Antigravity, siga o fluxo nativo de confiança do workspace. Os requisitos do cliente continuam valendo.
 
-O lançador usa o cliente e a autenticação já disponíveis: procura o executável no PATH e, se não achar, nas extensões do VS Code. No VS Code, você pode executá-lo no terminal integrado.
+O lançador usa o cliente e a autenticação já disponíveis: procura o executável no PATH e, se não achar, nos locais padrão de instalação (extensões do VS Code para Claude/Codex e `%LOCALAPPDATA%/agy/bin` para `agy`). No VS Code, você pode executá-lo no terminal integrado.
 
 ## Análise inicial
 
@@ -131,4 +132,5 @@ Se faltar um evento, a integração daquela versão do cliente ainda exige verif
 
 [Hooks no Codex](https://learn.chatgpt.com/docs/hooks) ·
 [Configuração por sessão no Claude Code](https://code.claude.com/docs/en/settings) ·
-[Hooks no Claude Code](https://code.claude.com/docs/en/hooks)
+[Hooks no Claude Code](https://code.claude.com/docs/en/hooks) ·
+[Hooks no Antigravity](https://antigravity.google/docs/hooks)
