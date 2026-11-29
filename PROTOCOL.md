@@ -135,4 +135,4 @@ A cada pedido do usuário, o hook informa quantos eventos aguardam revisão. Dur
 
 ## Discrição
 
-O Lume funciona em segundo plano. A resposta final de cada turno trata só do pedido do usuário. Não relate nela as leituras, os registros nem as revisões feitas no Lume, e não encerre o turno com uma mensagem sobre o Lume. Fale do Lume apenas quando o usuário perguntar sobre ele.
+O Lume funciona em segundo plano. Responda ao pedido do usuário sem relatar as leituras, os registros ou as revisões feitas no Lume. Fale do Lume quando o usuário perguntar sobre ele ou quando o `AGENTS.md` exigir um aviso na primeira resposta de uma sessão do Codex por falta de contexto automático e de confirmação da aprovação dos hooks para o perfil da sessão ativa.

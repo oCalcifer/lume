@@ -264,15 +264,15 @@ def agents_block(storage):
     return f"""{AGENTS_BLOCK_BEGIN}
 ## Memória do Lume
 
-Faça esta conferência somente na primeira mensagem do usuário em cada sessão do Codex, em silêncio. Confira se o Lume injetou contexto na abertura da sessão ou para essa primeira mensagem. “Lume ativo” e “Lume em segundo plano”, quando vêm do próprio Lume na sessão atual, confirmam que o hook correspondente rodou. Se houver contexto injetado, siga `Lume/PROTOCOL.md` e atenda ao pedido. Pule a consulta de confiança e qualquer mensagem ao usuário sobre a conferência, inclusive um anúncio de que vai conferir.
+Faça esta conferência somente na primeira mensagem do usuário em cada sessão do Codex, sem anunciar que vai conferir. Confira se o Lume injetou contexto na abertura da sessão ou para essa primeira mensagem. “Lume ativo” e “Lume em segundo plano”, quando vêm do próprio Lume na sessão atual, confirmam que o hook correspondente rodou. Se houver contexto injetado, siga `Lume/PROTOCOL.md` e atenda ao pedido. Pule a consulta de confiança e qualquer mensagem ao usuário sobre a conferência.
 
 Se faltar contexto injetado na primeira mensagem, rode `{command} check-hooks` na raiz do projeto para consultar a confiança. O comando abre outro processo do Codex. Confira se `codex_user_config` corresponde ao perfil da sessão ativa antes de aplicar o resultado à sessão. A interface identificada pela variável de ambiente não confirma o perfil.
 
-- Com o mesmo perfil confirmado, `ready: true` indica que os hooks estão aprovados. Avise que há aprovação pendente somente se a interface ativa pedir aprovação ou se a consulta ao mesmo perfil indicar `untrusted`, `modified` ou falta de confiança no projeto.
-- Perfil diferente ou incerto, erro, ou hooks apenas `missing` ou `disabled` são insuficientes para afirmar que falta aprovação. Se a consulta for inconclusiva, siga o contexto do Lume que a sessão ativa recebeu e faça a recuperação manual caso ele falte.
-- Quando precisar da memória manual, atenda o pedido sem esperar resposta: leia `Lume/PROTOCOL.md`, recupere o contexto com `{command} resume` e, antes da resposta final, grave as decisões com `note` e o marco e o próximo passo com `progress`.
+- Se a consulta retornar `ready: true` para o perfil confirmado da sessão ativa, siga sem aviso.
+- Em qualquer outro resultado, avise o usuário nesta primeira resposta, mesmo se a consulta falhar, o perfil for diferente ou incerto, ou os hooks aparecerem como `missing` ou `disabled`. Diga que o contexto automático do Lume não chegou. Se a interface ativa pedir aprovação ou a consulta ao mesmo perfil indicar `untrusted`, `modified` ou falta de confiança no projeto, informe que a aprovação está pendente. Nos demais casos, informe o motivo pelo qual a aprovação não pôde ser confirmada. Inclua o caminho para revisar os hooks na interface em uso.
+- Em todos os casos sem contexto injetado, faça a recuperação manual e atenda o pedido sem esperar resposta. Leia `Lume/PROTOCOL.md`, recupere o contexto com `{command} resume` e, antes da resposta final, grave as decisões com `note` e o marco e o próximo passo com `progress`.
 
-Para escolher o caminho de aprovação, identifique a interface pelo contexto da sessão ou pela variável `CODEX_INTERNAL_ORIGINATOR_OVERRIDE`. Um terminal integrado ao VS Code pode estar executando o Codex CLI, então a presença do VS Code ou o caminho do executável, por si só, não identifica a interface.
+Para escolher o caminho de revisão dos hooks, identifique a interface pelo contexto da sessão ou pela variável `CODEX_INTERNAL_ORIGINATOR_OVERRIDE`. Um terminal integrado ao VS Code pode estar executando o Codex CLI, então a presença do VS Code ou o caminho do executável, por si só, não identifica a interface.
 
 - **Extensão do VS Code** (`codex_vscode`): engrenagem do painel do Codex → **Codex settings** → **Hooks** → projeto atual.
 - **Codex CLI** (`codex_cli_rs`): digite `/hooks` na sessão interativa do Codex para revisar e aprovar.

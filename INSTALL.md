@@ -36,8 +36,10 @@ O `install` mantém um bloco entre as marcas `<!-- >>> Lume` e `<!-- <<< Lume --
 
 - **Somente na primeira mensagem da sessão:** o agente verifica em silêncio se o Lume injetou contexto na abertura ou para esse primeiro pedido. Se houver contexto, o agente segue `Lume/PROTOCOL.md` e atende ao pedido sem anunciar a conferência nem consultar a confiança.
 - **Sem contexto injetado na primeira mensagem:** o agente roda `python -B Lume/lume.py check-hooks`. O comando abre um processo separado e mostra o perfil consultado em `codex_user_config`. A extensão do VS Code pode usar um perfil diferente do terminal restrito.
-- **Aprovação pendente confirmada:** o agente avisa se a interface ativa pedir aprovação ou se a consulta ao mesmo perfil indicar `untrusted`, `modified` ou falta de confiança no projeto. Na extensão do VS Code, o caminho é **engrenagem → Codex settings → Hooks → projeto atual**. Na CLI, é `/hooks` dentro da sessão do Codex. No app desktop, é **Review hooks** ou **Settings → Hooks**.
-- **Resultado inconclusivo:** perfil diferente ou incerto, erro, ou apenas `missing` ou `disabled` não justificam pedir nova aprovação. Se faltar contexto automático, o agente atende em modo manual, sem esperar resposta (`resume`, `note` e `progress`, conforme `Lume/PROTOCOL.md`).
+- **Aprovação confirmada:** o agente segue sem aviso quando a consulta retorna `ready: true` para o perfil confirmado da sessão ativa.
+- **Demais resultados:** o agente avisa na primeira resposta que o contexto automático do Lume não chegou. Se a interface ativa pedir aprovação ou a consulta ao mesmo perfil indicar `untrusted`, `modified` ou falta de confiança no projeto, o agente informa que a aprovação está pendente. Em caso de erro, perfil diferente ou incerto, ou hooks `missing` ou `disabled`, ele informa o motivo pelo qual não pôde confirmar a aprovação.
+- **Revisão dos hooks:** o aviso informa o caminho da interface em uso. Na extensão do VS Code, é **engrenagem → Codex settings → Hooks → projeto atual**. Na CLI, é `/hooks` dentro da sessão do Codex. No app desktop, é **Review hooks** ou **Settings → Hooks**.
+- **Recuperação manual:** sempre que faltar contexto automático, o agente atende em modo manual, sem esperar resposta (`resume`, `note` e `progress`, conforme `Lume/PROTOCOL.md`).
 
 ## Busca por sentido (opcional, uma vez por máquina)
 
