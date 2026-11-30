@@ -205,7 +205,11 @@ def hook_config(storage, client):
 
 
 def runtime_payload(client, hooks):
-    return hooks if client == "antigravity" else {"hooks": hooks}
+    if client == "antigravity":
+        return hooks
+    if client == "claude":
+        return {"hooks": hooks, "autoMemoryEnabled": False}
+    return {"hooks": hooks}
 
 
 def codex_project_path(storage, filename="hooks.json"):
@@ -312,10 +316,18 @@ def lume_group(group):
         for h in hooks)
 
 
+# The Claude Code auto memory saves project facts in ~/.claude/projects/<project>/memory/, out of reach of
+# the other clients. In a Lume project it is turned off in the local settings, unless the user already set the key.
+CLAUDE_AUTO_MEMORY_RECORD = "runtime/claude-auto-memory.json"
+
+
 def install_claude_project(storage, hooks):
     target = claude_project_path(storage)
     original = read_codex_project(target)
     config = deepcopy(original)
+    if "autoMemoryEnabled" not in config:
+        config["autoMemoryEnabled"] = False
+        storage.write(CLAUDE_AUTO_MEMORY_RECORD, json_text({"set_by_lume": True}))
     groups_by_event = config.setdefault("hooks", {})
     for event, groups in hooks.items():
         current = groups_by_event.setdefault(event, [])
@@ -336,6 +348,7 @@ def install_claude_project(storage, hooks):
 def uninstall_claude_project(storage):
     target = claude_project_path(storage)
     if not target.exists():
+        storage.path(CLAUDE_AUTO_MEMORY_RECORD).unlink(missing_ok=True)
         return
     original = read_codex_project(target)
     config = deepcopy(original)
@@ -350,6 +363,10 @@ def uninstall_claude_project(storage):
                 groups_by_event.pop(event, None)
     if groups_by_event == {}:
         config.pop("hooks", None)
+    if storage.path(CLAUDE_AUTO_MEMORY_RECORD).exists():
+        if config.get("autoMemoryEnabled") is False:
+            config.pop("autoMemoryEnabled")
+        storage.path(CLAUDE_AUTO_MEMORY_RECORD).unlink()
     if config == original:
         return
     if not config:
@@ -516,9 +533,9 @@ def agents_block(storage, selected=None):
         command = "python -B " + script.relative_to(storage.project.resolve()).as_posix()
     except ValueError:
         command = "python -B Lume/lume.py"
-    from .runtime import language_rule
+    from .runtime import MEMORY_ROUTING_RULE, language_rule
 
-    sections = ["## Lume memory", language_rule(storage)]
+    sections = ["## Lume memory", language_rule(storage), MEMORY_ROUTING_RULE]
     if "codex" in active:
         sections.append(f"""### Codex
 

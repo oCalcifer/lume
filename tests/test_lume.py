@@ -133,6 +133,7 @@ class LumeTests(unittest.TestCase):
         self.assertTrue(text.startswith("<!-- >>> Lume"))
         self.assertIn("only on the user's first message in each Codex session, without announcing it", text)
         self.assertIn("at session start or for that first message", text)
+        self.assertIn("even when the client's own memory instructions say to save them elsewhere", text)
         self.assertIn("Skip the trust check and any message to the user about it", text)
         self.assertIn("If injected context is missing on the first message, run `python -B Lume/lume.py check-hooks`", text)
         self.assertIn("`codex_user_config` matches the profile of the active session", text)
@@ -343,6 +344,8 @@ class LumeTests(unittest.TestCase):
         self.assertTrue(claude["project_hooks_registered"])
         config = json.loads(target.read_text(encoding="utf-8"))
         self.assertEqual(config["permissions"], original["permissions"])
+        # The Claude Code auto memory is turned off: project memories go to Lume.
+        self.assertIs(config["autoMemoryEnabled"], False)
         self.assertEqual(len(config["hooks"]["Stop"]), 2)
         self.assertEqual(config["hooks"]["Stop"][0], custom)
         command = config["hooks"]["Stop"][1]["hooks"][0]["command"]
@@ -369,6 +372,27 @@ class LumeTests(unittest.TestCase):
         from lume import integrations
         from lume.storage import Storage
         self.assertEqual(integrations.launch_arguments(Storage(self.project), "claude"), [])
+
+    def test_install_turns_off_claude_auto_memory_and_keeps_user_choice(self):
+        target = self.project / ".claude" / "settings.local.json"
+        self.invoke("install", "--clients", "claude")
+        self.assertIs(json.loads(target.read_text(encoding="utf-8"))["autoMemoryEnabled"], False)
+        # Removing Claude takes out the key Lume wrote, together with the hooks.
+        self.invoke("install", "--clients", "codex")
+        self.assertFalse(target.exists())
+
+        # A value the user set is never changed nor removed.
+        target.parent.mkdir()
+        target.write_text(json.dumps({"autoMemoryEnabled": True}), encoding="utf-8")
+        self.invoke("install", "--clients", "claude")
+        self.assertIs(json.loads(target.read_text(encoding="utf-8"))["autoMemoryEnabled"], True)
+        self.invoke("install", "--clients", "codex")
+        self.assertEqual(json.loads(target.read_text(encoding="utf-8")), {"autoMemoryEnabled": True})
+
+        # Sessions opened through the launcher get the same setting.
+        self.invoke("install", "--session-only", "--clients", "claude")
+        runtime_config = json.loads((self.project / "memory/runtime/claude.json").read_text(encoding="utf-8"))
+        self.assertIs(runtime_config["autoMemoryEnabled"], False)
 
     def test_codex_project_install_rejects_invalid_config(self):
         target = self.project / ".codex" / "hooks.json"

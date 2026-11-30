@@ -21,12 +21,13 @@ Running `install` again regenerates the hooks of the clients configured in this 
 
 | Client | File | What Lume writes |
 |---|---|---|
-| Claude Code | `.claude/settings.local.json` | the hooks for the six events |
+| Claude Code | `.claude/settings.local.json` | the hooks for the six events, and `autoMemoryEnabled: false` |
 | Codex | `.codex/hooks.json` | the hooks for the six events |
 | Codex | `.codex/config.toml` | the compaction summary prompt (`compact_prompt`) |
 | Antigravity | `.agents/hooks.json` | the `lume` group (`SessionStart`, `PreInvocation`, `PostToolUse` and `Stop`) |
-| Codex and Antigravity | `AGENTS.md` | the reminder to check the hooks and recover the context, and the project language |
+| Codex and Antigravity | `AGENTS.md` | the reminder to check the hooks and recover the context, the project language and the rule that project memories go to Lume |
 
+- **Claude Code auto memory:** it saves project facts in `~/.claude/projects/<project>/memory/`, where the other clients cannot read them, so `install` turns it off for the project without asking. If the user already set `autoMemoryEnabled` in that file, Lume keeps their value. Removing Claude from the clients removes the key only when Lume wrote it.
 - **What is preserved:** the other settings and hooks in these files. An earlier version of the Lume hooks (another Python, another path, or made by hand) is replaced, not duplicated.
 - **Summary prompt:** it sits at the top of `.codex/config.toml`, between the `# >>> Lume` and `# <<< Lume` markers, with the default Codex request plus the Lume instructions about what to preserve. If the file already defines `compact_prompt` or `experimental_compact_prompt_file` outside that block, Lume leaves it alone.
 - **The project or Python path changed:** run `install` again.
