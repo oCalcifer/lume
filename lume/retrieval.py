@@ -147,12 +147,17 @@ def rank(storage, query, limit=10, min_terms=1, include_closed=False, semantic=T
     return results
 
 
-def relevant_context(storage, prompt, exclude=(), limit=3, excerpt=260):
-    """Excerpts of the topics most relevant to the request, to inject into the turn context.
+def relevant_context(storage, prompt, exclude=(), limit=3, seen=None, shown=None):
+    """Summaries of the topics most relevant to the request, to inject into the turn context.
 
     Entry criterion: without meaning search, match 2 words (3 in long requests); with it, either be
-    very close in meaning, or match the words without being distant in meaning.
+    very close in meaning, or match the words without being distant in meaning. `seen` maps the topics
+    this session already received to the digest of their body: they are skipped unless the body changed.
+    The ones injected now go into `shown` the same way.
     """
+    from .runtime import digest, summary
+
+    seen = seen or {}
     words = terms(prompt)
     if len(words) < 2:
         return None
@@ -161,8 +166,8 @@ def relevant_context(storage, prompt, exclude=(), limit=3, excerpt=260):
 
     limits = meaning.thresholds()
     rows = []
-    for row in rank(storage, prompt, limit=limit + len(exclude) + 3, min_terms=needed):
-        if row["id"] in set(exclude):
+    for row in rank(storage, prompt, limit=limit + len(exclude) + 3 + min(len(seen), 12), min_terms=needed):
+        if row["id"] in set(exclude) or seen.get(row["id"]) == digest(row["body"]):
             continue
         similarity = row["similarity"]
         enough_words = len(row["matched"]) >= needed
@@ -177,8 +182,8 @@ def relevant_context(storage, prompt, exclude=(), limit=3, excerpt=260):
         return None
     lines = []
     for row in rows:
-        body = " ".join(row["body"].split())
-        text = body if len(body) <= excerpt else body[:excerpt].rsplit(" ", 1)[0] + " [...]"
         flag = "" if row["state"] == "current" else f" [{row['state']}: check the evidence]"
-        lines.append(f"- {row['id']} ({row['title']}){flag}: {text}")
+        lines.append(f"- {row['id']} ({row['title']}){flag}: {summary(row['body'])}")
+        if shown is not None:
+            shown[row["id"]] = digest(row["body"])
     return lines

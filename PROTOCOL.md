@@ -54,7 +54,7 @@ These rules keep the memory from growing until it loses its usefulness. `resume`
 
 ## Relevant memory on every request
 
-On every user request, the hook searches for the current topics most relevant to the request text and injects up to three excerpts into the turn context, marked as historical data. Before asserting something based on an excerpt, open the topic with `get topics` and check the evidence; excerpts marked with a state other than `current` ask for revalidation.
+On every user request, the hook searches for the current topics most relevant to the request text and injects the summary sentence (the opening of the body) of up to three of them into the turn context, marked as historical data. A topic already shown in the session, at the start or in an earlier request, is not shown again unless its body changed; after compaction the list starts over. The session start also shows only the summary sentence of each topic. Before asserting something based on a summary, open the topic with `get topics` and check the evidence; summaries marked with a state other than `current` ask for revalidation.
 
 The search combines two layers:
 

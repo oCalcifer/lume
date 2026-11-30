@@ -533,9 +533,9 @@ def agents_block(storage, selected=None):
         command = "python -B " + script.relative_to(storage.project.resolve()).as_posix()
     except ValueError:
         command = "python -B Lume/lume.py"
-    from .runtime import MEMORY_ROUTING_RULE, language_rule
+    from .runtime import DISCRETION, MEMORY_ROUTING_RULE, language_rule
 
-    sections = ["## Lume memory", language_rule(storage), MEMORY_ROUTING_RULE]
+    sections = ["## Lume memory", language_rule(storage), MEMORY_ROUTING_RULE, DISCRETION]
     if "codex" in active:
         sections.append(f"""### Codex
 

@@ -522,12 +522,19 @@ class LumeTests(unittest.TestCase):
         self.assertIn("outside any open task", advice)
 
     def test_topic_shape_warnings_for_long_bodies_and_missing_opening_summary(self):
-        check = ("import sys; sys.path.insert(0, 'Lume'); from lume import manage, runtime; "
-                 "print(manage.OPENING_LIMIT <= runtime.TOPIC_EXCERPT * 2 // 3)")
-        fits = subprocess.run([sys.executable, "-B", "-c", check], cwd=self.project, capture_output=True,
-                              text=True, check=True).stdout.strip()
-        self.assertEqual(fits, "True")  # the opening summary fits in the session start excerpt
+        check = ("import sys, json; sys.path.insert(0, 'Lume'); from lume import runtime; "
+                 "print(json.dumps([runtime.summary('Medido hoje: a máquina tem 39 GB. Roda 6 por vez.'), "
+                 "runtime.summary('Frase curta. Detalhe.'), runtime.summary('palavra ' * 40)]))")
+        cuts = json.loads(subprocess.run([sys.executable, "-B", "-c", check], cwd=self.project,
+                                         capture_output=True, text=True, check=True, encoding="utf-8").stdout)
+        self.assertEqual(cuts[0], "Medido hoje: a máquina tem 39 GB.")  # a colon does not end the summary
+        self.assertEqual(cuts[1], "Frase curta.")
+        self.assertTrue(cuts[2].endswith(" [...]") and len(cuts[2]) <= 156)
         self.invoke("install", "--clients", "all")
+        colon = self.invoke("note", "longo/dois-pontos", "--title", "Dois-pontos", "--kind", "fact",
+                            "--body", "Medido em 30/nov: " + "detalhe " * 30)
+        self.assertEqual(len(colon["warnings"]), 1)
+        self.invoke("note", "longo/dois-pontos", "--state", "resolved")
         self.invoke("put", "tasks", data={**self.task(), "topics": []})
         short = self.invoke("note", "curto/ok", "--title", "Curto", "--kind", "fact", "--body", "Texto curto.")
         self.assertNotIn("warnings", short)
@@ -748,6 +755,16 @@ class LumeTests(unittest.TestCase):
         self.assertNotIn("gabinete/cores", text)
         trivial = self.hook("claude", "UserPromptSubmit", prompt="ok, beleza")
         self.assertNotIn("possibly relevant", trivial["hookSpecificOutput"]["additionalContext"])
+        # The same session does not receive the same topic twice, unless its body changed.
+        question = "E a configuração das ventoinhas, qual foi a conclusão?"
+        again = self.hook("claude", "UserPromptSubmit", prompt=question)
+        self.assertNotIn("fans/configuracao-final", again["hookSpecificOutput"]["additionalContext"])
+        self.invoke("note", "fans/configuracao-final", "--body", "Três RS140 na frente, sem chapa.")
+        changed = self.hook("claude", "UserPromptSubmit", prompt=question)
+        self.assertIn("Três RS140", changed["hookSpecificOutput"]["additionalContext"])
+        self.hook("claude", "SessionStart", source="compact")
+        after = self.hook("claude", "UserPromptSubmit", prompt=question)
+        self.assertIn("fans/configuracao-final", after["hookSpecificOutput"]["additionalContext"])
 
     def test_history_keeps_versions_dates_and_replacement_chain(self):
         self.invoke("install")
@@ -1205,8 +1222,16 @@ class LumeTests(unittest.TestCase):
         self.assertIn(rule, (self.project / "AGENTS.md").read_text(encoding="utf-8"))
         context = self.hook("claude", "UserPromptSubmit", prompt="Revisar o gabinete.")
         self.assertIn(rule, context["hookSpecificOutput"]["additionalContext"])
+        # With the AGENTS.md block in place the client already loads the rule: the hook does not repeat it.
         start = self.hook("codex", "SessionStart", source="startup")
+        self.assertNotIn(rule, start["hookSpecificOutput"]["additionalContext"])
+        self.assertIn("invisible", (self.project / "AGENTS.md").read_text(encoding="utf-8"))
+        # Claude only: there is no AGENTS.md block, so the session start carries the rules.
+        self.invoke("install", "--clients", "claude")
+        self.assertFalse((self.project / "AGENTS.md").exists())
+        start = self.hook("claude", "SessionStart", source="startup")
         self.assertIn(rule, start["hookSpecificOutput"]["additionalContext"])
+        self.invoke("install", "--clients", "claude", "codex")
 
         # Reinstalling without --language keeps the saved language.
         again = self.invoke("install")

@@ -11,7 +11,7 @@ import re
 
 from . import bootstrap
 from .records import aliases, key, repository, save, view_topic
-from .runtime import TOPIC_EXCERPT
+from .runtime import OPENING_LIMIT, opening
 from .storage import LumeError
 
 TASK_TOPICS_LIMIT = 30
@@ -23,10 +23,7 @@ REORGANIZE = {               # thresholds above which a broad maintenance is rec
     "current_topics": 60, "shape": 8,
 }
 TOPIC_SIZE_WARNING = 2500    # a longer body usually answers more than one question
-# The session start shows the first two thirds of TOPIC_EXCERPT of a long topic (runtime.bounded):
-# the opening summary must fit there to be read whole.
-OPENING_LIMIT = 150
-SENTENCE_END = re.compile(r"[.!?:](?=\s|$)")
+# The hooks show only the opening summary of a topic (runtime.summary), cut at OPENING_LIMIT.
 
 
 def shape(item):
@@ -38,10 +35,7 @@ def shape(item):
     if len(body) > TOPIC_SIZE_WARNING:
         problems.append("long")
     if len(body) > OPENING_LIMIT:
-        line = body.splitlines()[0].strip()
-        end = SENTENCE_END.search(line)
-        opening = line[:end.end()] if end else line
-        if line.startswith("#") or len(opening) > OPENING_LIMIT:
+        if body.startswith("#") or len(opening(body)) > OPENING_LIMIT:
             problems.append("opening")
     return problems
 
