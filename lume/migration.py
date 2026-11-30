@@ -246,7 +246,14 @@ def apply(storage, identifier, data=None):
         records.validate_references(combined["topics"], combined["tasks"])
         for target, content in pending:
             storage.write(target, content)
+        from .manage import shape, shape_warnings
+
         result = {"id": identifier, "state": "complete", "topics": len(generated["topics"]),
                   "tasks": len(generated["tasks"]), "archive_only": plan["input"].get("archive_only", {})}
+        warnings = [text for address, record in sorted(generated["topics"].items())
+                    if record["state"] not in {"superseded", "resolved"}
+                    for text in shape_warnings(address, shape(record))]
+        if warnings:
+            result["warnings"] = warnings
         storage.write(root / "complete.json", json_text(result))
         return result

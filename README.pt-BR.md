@@ -100,7 +100,7 @@ Quando uma conversa longa sofre compactação automática ou manual (`/compact`)
 
 ### 7. Auditoria e manutenção ("faxina") em segundo plano
 
-Para impedir que a memória vire um depósito desorganizado ao longo de semanas de uso, o comando `audit` verifica regras objetivas de saúde: excesso de assuntos numa mesma tarefa, assuntos vigentes soltos (fora de qualquer tarefa), concentração excessiva num mesmo prefixo ou acúmulo de itens pedindo revalidação.
+Para impedir que a memória vire um depósito desorganizado ao longo de semanas de uso, o comando `audit` verifica regras objetivas de saúde: excesso de assuntos numa mesma tarefa, assuntos vigentes soltos (fora de qualquer tarefa), concentração excessiva num mesmo prefixo, acúmulo de itens pedindo revalidação ou assuntos longos demais ou sem uma frase curta de resumo na abertura (a parte que o agente vê ao abrir a sessão). O `note` e o `migration apply` dão o mesmo aviso assim que o assunto é gravado.
 
 Quando uma reorganização maior é necessária, o comando `maintain` faz primeiro uma **cópia de segurança automática** de `topics/` e `tasks/` (permitindo desfazer com `maintain --restore`) e inicia um agente em segundo plano, sem abrir janelas, autorizado apenas a ler o projeto e executar comandos do Lume para consolidar resumos e atualizar evidências. Ele nunca troca de ferramenta por conta própria sem o usuário saber (respeitando a cota do cliente escolhido).
 
@@ -109,3 +109,7 @@ Quando uma reorganização maior é necessária, o comando `maintain` faz primei
 Cada ferramenta protege a execução de hooks de um jeito: no Claude Code e no Antigravity, os hooks do projeto acompanham a confiança do workspace; no Codex, cada hook novo ou alterado exige aprovação explícita do usuário.
 
 Quando Codex ou Antigravity fazem parte dos clientes escolhidos na instalação, o Lume mantém um bloco delimitado no `AGENTS.md` da raiz. Se os hooks já estiverem rodando, o agente trabalha em silêncio; se por algum motivo o contexto automático não chegar na primeira mensagem da sessão (por exemplo, aprovação pendente no Codex ou hook desativado), o próprio agente avisa como habilitar na interface em uso e já recupera a memória manualmente para você não perder o ritmo.
+
+## Licença
+
+MIT, veja [LICENSE](LICENSE). Você pode usar, modificar e vender o Lume, desde que mantenha o aviso de copyright. O modelo opcional da busca por sentido (EmbeddingGemma) é baixado à parte e segue os termos de uso do Gemma.

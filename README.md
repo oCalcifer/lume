@@ -98,7 +98,7 @@ When a long conversation goes through automatic or manual compaction (`/compact`
 
 ### 7. Background audit and maintenance ("cleanup")
 
-To keep the memory from turning into a disorganized dump over weeks of use, the `audit` command checks objective health rules: too many topics in the same task, current topics left loose (outside any task), excessive concentration under one prefix, or a pile-up of items asking for revalidation.
+To keep the memory from turning into a disorganized dump over weeks of use, the `audit` command checks objective health rules: too many topics in the same task, current topics left loose (outside any task), excessive concentration under one prefix, a pile-up of items asking for revalidation, or topics too long or without a short opening summary (the part the agent sees at session start). `note` and `migration apply` give the same warning as soon as the topic is written.
 
 When a larger reorganization is needed, the `maintain` command first makes an **automatic backup** of `topics/` and `tasks/` (which can be undone with `maintain --restore`) and starts an agent in the background, without opening windows, allowed only to read the project and run Lume commands to consolidate summaries and update evidence. It never switches tools on its own without the user knowing (respecting the quota of the chosen client).
 
@@ -107,3 +107,7 @@ When a larger reorganization is needed, the `maintain` command first makes an **
 Each tool protects hook execution in its own way: in Claude Code and Antigravity, project hooks follow the workspace trust; in Codex, each new or changed hook requires explicit approval from the user.
 
 When Codex or Antigravity are among the clients chosen at installation, Lume keeps a delimited block in the root `AGENTS.md`. If the hooks are already running, the agent works silently; if for some reason the automatic context doesn't arrive on the first message of the session (for example, approval pending in Codex or a disabled hook), the agent itself explains how to enable it in the interface in use and recovers the memory manually so you don't lose momentum.
+
+## License
+
+MIT, see [LICENSE](LICENSE). You may use, modify and sell Lume, as long as you keep the copyright notice. The optional meaning search model (EmbeddingGemma) is downloaded separately and follows the Gemma Terms of Use.

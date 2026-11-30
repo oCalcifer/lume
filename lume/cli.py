@@ -285,6 +285,8 @@ def execute(storage, args):
                              args.source, args.state, args.distinct, args.superseded_by, args.supersedes)
         if args.task_topic:
             manage.progress(storage, topics=[record["id"]])
+        if record["state"] not in {"superseded", "resolved"} and (problems := manage.shape(record)):
+            return {**record, "warnings": manage.shape_warnings(record["id"], problems)}
         return record
     if command == "progress":
         return manage.progress(storage, args.milestone, args.next_step, args.topic, args.drop, args.attempt,

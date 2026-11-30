@@ -9,6 +9,8 @@ from . import bootstrap
 from .records import aliases, key, repository, view_topic
 from .storage import LumeError, json_text
 
+TOPIC_EXCERPT = 230  # characters of each topic in the session start context (see bounded)
+
 
 STATE_FILE = "runtime/journal.json"
 DISCRETION = (
@@ -248,7 +250,7 @@ def context(storage, session):
             {
                 "id": row["id"],
                 "state": row["effective_state"],
-                **({"excerpt": bounded(row["body"], 230)} if row["effective_state"] == "current" else {}),
+                **({"excerpt": bounded(row["body"], TOPIC_EXCERPT)} if row["effective_state"] == "current" else {}),
             }
             for row in state["topics"][:6]
         ],

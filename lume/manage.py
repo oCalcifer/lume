@@ -7,9 +7,11 @@ signs that the memory needs consolidation.
 from collections import Counter
 import json
 from pathlib import PurePosixPath
+import re
 
 from . import bootstrap
 from .records import aliases, key, repository, save, view_topic
+from .runtime import TOPIC_EXCERPT
 from .storage import LumeError
 
 TASK_TOPICS_LIMIT = 30
@@ -18,8 +20,41 @@ GROUP_WARNING = 6            # current topics under the same prefix
 CHURN_WARNING = 3            # topics in revalidation because of the same file
 REORGANIZE = {               # thresholds above which a broad maintenance is recommended
     "task_topics": 27, "revalidate": 5, "revalidate_share": 0.4, "orphans": 10, "group": 10,
-    "current_topics": 60,
+    "current_topics": 60, "shape": 8,
 }
+TOPIC_SIZE_WARNING = 2500    # a longer body usually answers more than one question
+# The session start shows the first two thirds of TOPIC_EXCERPT of a long topic (runtime.bounded):
+# the opening summary must fit there to be read whole.
+OPENING_LIMIT = 150
+SENTENCE_END = re.compile(r"[.!?:](?=\s|$)")
+
+
+def shape(item):
+    """Format problems of a topic body: `long` (over TOPIC_SIZE_WARNING) and `opening` (a body longer
+    than OPENING_LIMIT that does not start with a summary sentence that fits in it, or starts with a heading).
+    """
+    body = item["body"].strip()
+    problems = []
+    if len(body) > TOPIC_SIZE_WARNING:
+        problems.append("long")
+    if len(body) > OPENING_LIMIT:
+        line = body.splitlines()[0].strip()
+        end = SENTENCE_END.search(line)
+        opening = line[:end.end()] if end else line
+        if line.startswith("#") or len(opening) > OPENING_LIMIT:
+            problems.append("opening")
+    return problems
+
+
+def shape_warnings(address, problems):
+    messages = {
+        "long": f"{address} has more than {TOPIC_SIZE_WARNING} characters: split it by question or cite the "
+                "details' project file as evidence instead of copying them.",
+        "opening": f"{address} does not open with a summary sentence of at most {OPENING_LIMIT} characters: "
+                   "start the body with one plain sentence that describes the whole topic; the session start "
+                   "shows only that part.",
+    }
+    return [messages[problem] for problem in problems]
 
 
 def note(storage, address, title=None, kind=None, body=None, files=(), append_only=(), sources=(),
@@ -200,6 +235,19 @@ def audit(storage):
         advice.append(f"{len(orphans)} current topics outside any open task: link them to the task "
                       "with progress --topic or mark them as resolved or superseded.")
 
+    shapes = {a: shape(topics[a]) for a in sorted(live)}
+    for problem, text in (
+        ("long", f"have more than {TOPIC_SIZE_WARNING} characters: split them by question or cite the "
+                 "details' project file as evidence instead of copying them"),
+        ("opening", f"do not open with a summary sentence of at most {OPENING_LIMIT} characters: start the "
+                    "body with one plain sentence that describes the whole topic"),
+    ):
+        found = [a for a, problems in shapes.items() if problem in problems]
+        if found:
+            listed = ", ".join(found[:5]) + (", ..." if len(found) > 5 else "")
+            advice.append(f"{len(found)} current topics {text} ({listed}).")
+    misshapen = [a for a, problems in shapes.items() if problems]
+
     # Broad reorganization: the small day-to-day fixes are no longer enough.
     reasons = []
     if any(len(task["topics"]) >= REORGANIZE["task_topics"] for task in open_tasks):
@@ -211,6 +259,8 @@ def audit(storage):
     if groups and groups.most_common(1)[0][1] >= REORGANIZE["group"]:
         prefix, count = groups.most_common(1)[0]
         reasons.append(f"{count} topics in {prefix}/")
+    if len(misshapen) >= REORGANIZE["shape"]:
+        reasons.append(f"{len(misshapen)} topics too long or without an opening summary")
     if len(live) >= REORGANIZE["current_topics"]:
         reasons.append(f"{len(live)} current topics")
     return {
@@ -219,6 +269,7 @@ def audit(storage):
         "current_topics": len(live),
         "revalidate": sorted(revalidate),
         "orphans": orphans,
+        "misshapen": misshapen,
         "advice": advice,
         "reorganize": bool(reasons),
         "reasons": reasons,

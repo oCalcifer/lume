@@ -223,6 +223,7 @@ class LumeTests(unittest.TestCase):
         self.assertFalse((memory / "tasks/validar-banco.md").exists())
         applied = self.invoke(*args)
         self.assertEqual(applied["state"], "complete")
+        self.assertNotIn("warnings", applied)
         self.assertEqual(self.invoke(*args), applied)
         self.assertEqual(self.invoke("install", "--session-only")["bootstrap"], "existing")
         self.assertEqual(self.invoke("validate"), {"valid": True, "topics": 2, "tasks": 1})
@@ -495,6 +496,33 @@ class LumeTests(unittest.TestCase):
         self.assertIn("modelo.step", advice)
         self.assertIn("cfd/", advice)
         self.assertIn("outside any open task", advice)
+
+    def test_topic_shape_warnings_for_long_bodies_and_missing_opening_summary(self):
+        check = ("import sys; sys.path.insert(0, 'Lume'); from lume import manage, runtime; "
+                 "print(manage.OPENING_LIMIT <= runtime.TOPIC_EXCERPT * 2 // 3)")
+        fits = subprocess.run([sys.executable, "-B", "-c", check], cwd=self.project, capture_output=True,
+                              text=True, check=True).stdout.strip()
+        self.assertEqual(fits, "True")  # the opening summary fits in the session start excerpt
+        self.invoke("install", "--clients", "all")
+        self.invoke("put", "tasks", data={**self.task(), "topics": []})
+        short = self.invoke("note", "curto/ok", "--title", "Curto", "--kind", "fact", "--body", "Texto curto.")
+        self.assertNotIn("warnings", short)
+        summary = "Resumo do tópico inteiro em uma frase curta."
+        fine = self.invoke("note", "longo/bom", "--title", "Bom", "--kind", "fact", "--task-topic",
+                           "--body", summary + "\n\n" + "detalhe " * 200)
+        self.assertNotIn("warnings", fine)
+        pasted = self.invoke("note", "longo/colado", "--title", "Colado", "--kind", "fact", "--task-topic",
+                             "--body", "### Primeira memória antiga\n\n" + "detalhe " * 400)
+        self.assertEqual(len(pasted["warnings"]), 2)
+        report = self.invoke("audit")
+        self.assertEqual(report["misshapen"], ["longo/colado"])
+        advice = " ".join(report["advice"])
+        self.assertIn("more than 2500", advice)
+        self.assertIn("summary sentence", advice)
+        self.assertNotIn("longo/bom", advice)
+        closed = self.invoke("note", "longo/colado", "--state", "resolved")
+        self.assertNotIn("warnings", closed)
+        self.assertEqual(self.invoke("audit")["misshapen"], [])
 
     def test_progress_refuses_task_over_topic_limit(self):
         self.invoke("install", "--clients", "all")
