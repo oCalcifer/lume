@@ -63,6 +63,8 @@ The search combines two layers:
 
 Without meaning search, a topic is injected only if it matches at least two meaningful words of the request (three in long requests). With it, what is very close in meaning gets in, or what matches the words without being distant in meaning. Short or generic requests get no excerpts.
 
+**Searching on your own initiative.** The automatic injection only sees the words of the request. While you reason, you may reach subjects, files or decisions the user did not name. `search` is there for that moment: it is optional, and it pays off when the injected memory did not cover what you are about to assume. Each result brings the topic summary, so one call is usually enough to decide what to open with `get topics`.
+
 **Rephrase when searching.** The automatic injection is a starting point, not the full search. When you need memory about the request, run `search` with two or three phrasings: the user's words, the technical terms the records probably use and the synonyms (for example, "login", "authentication" and "expired session" for "that problem getting into the system").
 
 ## History

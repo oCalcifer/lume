@@ -343,8 +343,11 @@ def execute(storage, args):
     if not retrieval.terms(args.query):
         raise LumeError("Give search terms.")
     ranked = retrieval.rank(storage, args.query, limit=args.limit, include_closed=args.all)
+    from .runtime import summary
+
     matches = [{"section": "topics", **{k: row[k] for k in ("id", "title", "state", "score", "matched",
-                                                               "similarity")}}
+                                                               "similarity")},
+                "summary": summary(row["body"])}
                for row in ranked]
     wanted = retrieval.terms(args.query)
     for address, item in tasks.items():
@@ -366,7 +369,10 @@ def main(argv=None):
             storage.require_initialized()
             return integrations.launch(storage, args.client, [args.prompt] if args.prompt is not None else [])
         result = execute(storage, args)
-        # Some hooks (PreCompact) answer in plain text, not JSON.
+        # Some hooks (PreCompact) answer in plain text, not JSON. A hook with nothing to say prints
+        # nothing: the client shows the hook output to the user, and a bare {} is only noise there.
+        if args.command == "hook" and not result:
+            return 0
         print(result if isinstance(result, str) else json_text(result), end="")
         return 0
     except (LumeError, OSError, RuntimeError, ValueError) as exc:

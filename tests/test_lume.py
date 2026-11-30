@@ -41,6 +41,8 @@ class LumeTests(unittest.TestCase):
         self.assertEqual(status, process.returncode, process.stderr)
         if status != 0:
             return process.stderr
+        if arguments[:1] == ("hook",) and process.stdout == "":
+            return {}  # a hook with nothing to say prints nothing
         try:
             return json.loads(process.stdout)
         except json.JSONDecodeError:
@@ -573,8 +575,9 @@ class LumeTests(unittest.TestCase):
         self.hook("claude", "UserPromptSubmit", prompt="Decidi usar 2 RS140 na frente.")
         instructions = self.hook("claude", "PreCompact", trigger="auto", custom_instructions=None)
         self.assertIsInstance(instructions, str)
-        self.assertIn("Preserve", instructions)
-        self.assertIn("1 Lume event", instructions)
+        self.assertIn("decisions", instructions)
+        self.assertIn("1 memory event", instructions)
+        self.assertLess(len(instructions), 400)  # Claude Code shows this text to the user under /compact
         saved = json.loads((self.project / "memory/runtime/pre-compact.json").read_text(encoding="utf-8"))
         self.assertEqual(saved["trigger"], "auto")
         self.assertIn("2 RS140", saved["pending_events"][0]["text"])
@@ -753,6 +756,14 @@ class LumeTests(unittest.TestCase):
         self.assertIn("possibly relevant", text)
         self.assertIn("fans/configuracao-final", text)
         self.assertNotIn("gabinete/cores", text)
+        found = self.invoke("search", "ventoinhas configuração")["matches"][0]
+        self.assertEqual(found["summary"], "Duas RS140 na frente e RS120 na traseira, sem chapa.")
+        silent = subprocess.run(
+            [sys.executable, "-B", str(self.script), "hook", "claude"], cwd=self.project, capture_output=True,
+            encoding="utf-8", env=self.environment, check=True,
+            input=json.dumps({"cwd": str(self.project), "session_id": "demo", "hook_event_name": "Stop"}),
+        )
+        self.assertEqual(silent.stdout, "")  # the client shows hook output to the user: no bare {}
         trivial = self.hook("claude", "UserPromptSubmit", prompt="ok, beleza")
         self.assertNotIn("possibly relevant", trivial["hookSpecificOutput"]["additionalContext"])
         # The same session does not receive the same topic twice, unless its body changed.
@@ -762,7 +773,8 @@ class LumeTests(unittest.TestCase):
         self.invoke("note", "fans/configuracao-final", "--body", "Três RS140 na frente, sem chapa.")
         changed = self.hook("claude", "UserPromptSubmit", prompt=question)
         self.assertIn("Três RS140", changed["hookSpecificOutput"]["additionalContext"])
-        self.hook("claude", "SessionStart", source="compact")
+        start = self.hook("claude", "SessionStart", source="compact")["hookSpecificOutput"]["additionalContext"]
+        self.assertIn('search "terms"', start)  # without an AGENTS.md block (Claude only), the hook carries it
         after = self.hook("claude", "UserPromptSubmit", prompt=question)
         self.assertIn("fans/configuracao-final", after["hookSpecificOutput"]["additionalContext"])
 
@@ -927,7 +939,7 @@ class LumeTests(unittest.TestCase):
                 env={**self.environment, **env, **(extra or {})},
             )
             self.assertEqual(process.returncode, 0, process.stderr)
-            return json.loads(process.stdout)
+            return json.loads(process.stdout) if process.stdout else {}
 
         self.assertNotIn("Automatic memory maintenance", session_start()["hookSpecificOutput"]["additionalContext"])
         self.assertFalse((self.project / "agente.json").exists())

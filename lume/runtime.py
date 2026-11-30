@@ -33,10 +33,20 @@ COMPACT_CORE = (
     "files where they are; (3) work in progress, such as background processes, checkpoints and the commands "
     "to resume them; (4) user requests not yet fulfilled; (5) the agreed next step."
 )
-BEFORE_COMPACT = COMPACT_CORE + (
-    " There are {pending} Lume event(s) awaiting review; mention that the memory must be "
-    "updated with them right after compaction."
+# Claude Code takes the plain-text output of PreCompact as instructions for the summary, and it also shows
+# that output to the user under /compact. So the Claude text is short and reads as a plain note.
+BEFORE_COMPACT = (
+    "Summary instructions (project memory): keep the user's decisions, corrections and preferences, "
+    "verifiable results and their files, work in progress with the commands to resume it, unfulfilled "
+    "requests and the agreed next step."
 )
+BEFORE_COMPACT_PENDING = " Note that {pending} memory event(s) must be reviewed right after compaction."
+
+
+def before_compact(pending):
+    return BEFORE_COMPACT + (BEFORE_COMPACT_PENDING.format(pending=pending) if pending else "")
+
+
 # Codex does not accept instructions from the PreCompact hook, but it does accept replacing the whole
 # summary prompt (compact_prompt). So the text below repeats the default Codex 0.171 request and appends
 # Lume's. It is fixed, read when the session opens, and carries no pending event count.
@@ -329,7 +339,7 @@ def context(storage, session):
         payload["maintenance"] = [bounded(item, 300) for item in advice[:4]]
     rules = ""
     if not rules_in_agents(storage):
-        rules = " " + MEMORY_ROUTING_RULE + " " + DISCRETION + " " + language_rule(storage)
+        rules = " " + MEMORY_ROUTING_RULE + " " + DISCRETION + " " + language_rule(storage) + " " + search_hint()
     text = (
         "Lume active. Topics show only their summary sentence; open one with get topics ADDRESS, "
         "or everything with python -B Lume/lume.py resume. Follow Lume/PROTOCOL.md to record memory "
@@ -355,6 +365,16 @@ MEMORY_ROUTING_RULE = (
     "do not create project memories in the client's memory folder. Only user preferences that apply "
     "to every project belong in the client's global instructions."
 )
+
+
+def search_hint(command="python -B Lume/lume.py"):
+    """Optional tool, described with the situation where it helps, so the agent knows when it pays off."""
+    return (
+        f"To consult the memory on your own, use `{command} search \"terms\"` (search by words and by "
+        "meaning; each result brings the topic summary). It is useful when your reasoning reaches a subject, "
+        "file or decision that the user's request did not name and the injected memory did not cover; use "
+        "your own terms. Open what looks relevant with `get topics ADDRESS`."
+    )
 
 
 def language_rule(storage):
@@ -502,7 +522,7 @@ def run_hook(storage, source, payload):
         # Claude Code uses plain-text stdout as instructions for the compaction summary.
         # Codex ignores that text; there the instructions arrive through compact_prompt (integrations.py),
         # and recovery uses the saved state and the SessionStart with source compact.
-        return BEFORE_COMPACT.format(pending=pending_count)
+        return before_compact(pending_count)
     if event == "Stop" and source == "antigravity":
         return {"decision": "allow"}
     bootstrap_state = bootstrap.status(storage) if has_prompt else None
