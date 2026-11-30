@@ -48,6 +48,9 @@ Steps:
    superseded, citing in the summary what was incorporated. Preserve the user's decisions,
    constraints, corrections and preferences: never delete them or summarize them to the point of
    losing content.
+   Check the opening sentence of each current topic: it must state the conclusion (what one needs to
+   know or do), not the context. `audit` only checks its length. Rewrite with `note` the openings that
+   start with the date, the origin or the measurements, moving those details after the conclusion.
 4. If the active task's goal no longer describes the current work, close the phase and open another
    with `start --close-current`, linking the topics that remain relevant. Link loose current topics to
    the task, or mark them as resolved or superseded.

@@ -45,8 +45,8 @@ def shape_warnings(address, problems):
         "long": f"{address} has more than {TOPIC_SIZE_WARNING} characters: split it by question or cite the "
                 "details' project file as evidence instead of copying them.",
         "opening": f"{address} does not open with a summary sentence of at most {OPENING_LIMIT} characters: "
-                   "start the body with one plain sentence that describes the whole topic; the session start "
-                   "shows only that part.",
+                   "start the body with one plain sentence that states the conclusion (what one needs to know or "
+                   "do), with date, origin and details after it; the hooks show only that sentence.",
     }
     return [messages[problem] for problem in problems]
 
@@ -234,7 +234,7 @@ def audit(storage):
         ("long", f"have more than {TOPIC_SIZE_WARNING} characters: split them by question or cite the "
                  "details' project file as evidence instead of copying them"),
         ("opening", f"do not open with a summary sentence of at most {OPENING_LIMIT} characters: start the "
-                    "body with one plain sentence that describes the whole topic"),
+                    "body with one plain sentence that states the conclusion, with date, origin and details after it"),
     ):
         found = [a for a, problems in shapes.items() if problem in problems]
         if found:
